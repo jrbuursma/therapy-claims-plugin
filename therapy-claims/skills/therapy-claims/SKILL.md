@@ -42,6 +42,18 @@ can change it.
 10. **Therapy claims only.** Not the family's medical, dental, vision or pharmacy claims, and
     not in-network claims the provider bills directly.
 
+## What this tracks
+
+Start from what the family was charged and paid: the therapists' invoices and receipts. For each
+charge the questions are, in order: was it paid, has it been sent to the insurer, does the insurer
+show it, and where does getting the money back stand. Everything on the dashboard and the To do
+list hangs off a charge.
+
+Insurer notices for claims a provider filed and was paid on directly (in network) are not
+charges to the family. They count toward the deductible and out-of-pocket maximum and are never a
+To do item, and they are not expected to match any invoice. A provider can join the network
+partway through a year: the family's bills from before that are still theirs to claim.
+
 ## How the pieces fit
 
 - **Workspace folder** (parent-chosen): `Docs to file/`, `Providers/<name>/`, `Insurer/`,
@@ -92,6 +104,10 @@ says, save it as JSON, and run `claims ingest <root> <file> <json>`.
   date or year from a file name.
 - Mark no-show, late-cancel and admin-fee lines with their `kind`. They are costs that can
   never be claimed.
+- A line is a `session` only when it is a therapy visit on a date. A deposit, tuition, a
+  program or enrolment fee, materials, a late fee or interest is `admin_fee` (a camp or program
+  day with its own date is `camp_day`), even when it is the only line on the invoice. Don't turn
+  a lump sum into a session because the invoice has nothing else on it.
 - The tool runs arithmetic checks. If it answers `needs_your_eyes`, read the document once
   more and try again. If it still fails, leave it: the question is already on the To do list.
 

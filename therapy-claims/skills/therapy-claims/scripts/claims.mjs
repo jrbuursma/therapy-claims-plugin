@@ -61964,21 +61964,25 @@ import { mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "node:f
 import { join as join4 } from "node:path";
 
 // src/reconcile/facts.ts
-function directBilledProviders(store) {
+function directBillingSince(store) {
   const eobs = new Map(store.list("eobs").filter((e2) => e2.is_current).map((e2) => [e2.claim_number, e2]));
   const seen = /* @__PURE__ */ new Map();
   for (const claim3 of store.list("claims")) {
     const eob2 = eobs.get(claim3.claim_number);
-    if (!claim3.provider_id || !eob2) continue;
-    const tally = seen.get(claim3.provider_id) ?? { direct: 0, all: 0 };
-    tally.all += 1;
-    if (eob2.payee === "provider" && eob2.network_level === "in") tally.direct += 1;
-    seen.set(claim3.provider_id, tally);
+    if (!claim3.provider_id || !eob2 || eob2.payee !== "provider" || eob2.network_level !== "in" || eob2.lines.length === 0) continue;
+    const first = eob2.lines.map((l2) => l2.service_date).sort()[0];
+    const key = `${claim3.provider_id}|${first.slice(0, 4)}`;
+    const tally = seen.get(key);
+    seen.set(key, { first: tally && tally.first < first ? tally.first : first, count: (tally?.count ?? 0) + 1 });
   }
-  return new Set([...seen].filter(([, t2]) => t2.direct >= 2 && t2.direct * 4 >= t2.all * 3).map(([id]) => id));
+  return new Map([...seen].filter(([, t2]) => t2.count >= 2).map(([key, t2]) => [key, t2.first]));
+}
+function billedDirectlyOn(since, providerId, serviceDate) {
+  const first = since.get(`${providerId}|${serviceDate.slice(0, 4)}`);
+  return first !== void 0 && serviceDate >= first;
 }
 function sessionFacts(store) {
-  const direct = directBilledProviders(store);
+  const since = directBillingSince(store);
   const eobs = store.list("eobs").filter((e2) => e2.is_current);
   const claims = store.list("claims");
   const checks = store.list("checks");
@@ -62005,7 +62009,7 @@ function sessionFacts(store) {
       outcome: primary?.outcome ?? "none",
       plan_paid: planPaid,
       issued: primary?.eob?.payee === "member" ? planPaid : 0,
-      direct_billed: direct.has(session2.provider_id) && session2.status === "not_claimable" && session2.refs.submission_ids.length === 0 && session2.refs.superbill_lines.length === 0,
+      direct_billed: billedDirectlyOn(since, session2.provider_id, session2.service_date) && session2.status === "not_claimable" && session2.refs.submission_ids.length === 0 && session2.refs.superbill_lines.length === 0,
       received: check3 && (check3.status === "received" || check3.status === "assumed") ? planPaid : 0,
       duplicate_paid: candidates.slice(1).reduce((t2, c2) => t2 + (c2.line?.plan_paid ?? 0), 0),
       gap_at_issue: processedOon ? line.not_allowed + line.deductible + line.coinsurance : 0,
@@ -86087,7 +86091,7 @@ function deriveStatuses(store, content, work, asOf, result) {
   const providers = new Map(store.list("providers").map((p) => [p.id, p]));
   const cases = store.list("cases");
   const superbillPeriods = filedDocs(store, ["Superbill"]);
-  const direct = directBilledProviders(store);
+  const since = directBillingSince(store);
   for (const w2 of work) {
     const existing2 = store.get("sessions", w2.id);
     const provider2 = providers.get(w2.provider_id);
@@ -86103,7 +86107,7 @@ function deriveStatuses(store, content, work, asOf, result) {
       status = existing2.status_override.status;
     } else if (!CLAIMABLE.has(w2.kind)) {
       status = "not_claimable";
-    } else if (direct.has(w2.provider_id) && w2.submission_ids.length === 0 && w2.superbills.length === 0) {
+    } else if (billedDirectlyOn(since, w2.provider_id, w2.service_date) && w2.submission_ids.length === 0 && w2.superbills.length === 0) {
       status = "not_claimable";
     } else {
       const outcomes = outcomesFor(store, content, w2).sort((a2, b2) => RANK[a2.state] - RANK[b2.state]);
@@ -86537,7 +86541,7 @@ var SEGMENT_LABEL = {
   waiting: "Waiting on the insurer",
   appeal: "Denied, in dispute",
   not_filed: "Not filed yet",
-  direct_billed: "Billed by the provider",
+  direct_billed: "Your share, in network",
   not_covered: "Not reimbursed"
 };
 function splitSegments(facts) {
@@ -86583,7 +86587,7 @@ function yearView(store, content, reconciliation, year, asOf, label) {
     { key: "waiting", label: SEGMENT_LABEL.waiting, amount: seg.waiting, note: "Filed and not decided yet." },
     { key: "appeal", label: SEGMENT_LABEL.appeal, amount: seg.appeal, note: "Denied claims that are being appealed or can still be." },
     { key: "not_filed", label: SEGMENT_LABEL.not_filed, amount: seg.not_filed, note: "Sessions you paid for that haven't been claimed." },
-    { key: "direct_billed", label: SEGMENT_LABEL.direct_billed, amount: seg.direct_billed, note: "What a provider who bills the insurer directly charged you. There is nothing for you to file on these." },
+    { key: "direct_billed", label: SEGMENT_LABEL.direct_billed, amount: seg.direct_billed, note: "What a provider charged you after they started billing the insurer themselves. There is nothing for you to file on these." },
     {
       key: "not_covered",
       label: "Not reimbursed",
