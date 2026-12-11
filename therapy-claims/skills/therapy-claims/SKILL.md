@@ -189,7 +189,15 @@ Record what the parent says with the tool, never by editing data, then run `clai
   `claims other-charges <root> [--provider <id>] --decision leave-out` (or `count`), then
   reconcile and rebuild the dashboard. Left out, they appear nowhere but the "Set aside" list.
 - **"I already sent that claim myself."** `claims prior-submission <root> --provider <id>
-  --period YYYYMM --date <date> [--confirmation N]`, so it is never filed twice.
+  --period YYYYMM --date <date> [--confirmation N]`, so it is never filed twice. Then run
+  reconcile. Take the parent's word: never ask them to prove a filing they say they made.
+- **"That claim is under another clinician's name."** A substitute, a supervisor or a billing
+  name on the insurer's side. Reconcile already counts such a claim for the family's own
+  therapist when the date and the amount match one of that therapist's visits. If it didn't,
+  add the name to the therapist's `also_written_as` with `claims setup-family` and reconcile.
+- **Invoices are never a question.** Many therapists invoice and charge the card every week;
+  the month's superbill follows. Don't ask how an invoice was paid. A charge only becomes a
+  To do when its superbill is late.
 - **"I already have an appeal (or records request, or phone case) going."**
   `claims import-case --example` prints the shape; save theirs with
   `claims import-case <root> <file>`. Never start a second case for the same thing.

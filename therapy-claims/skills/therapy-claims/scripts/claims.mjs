@@ -83147,6 +83147,12 @@ var submission = external_exports.object({
   confirmation_number: external_exports.string().nullable(),
   session_ids: external_exports.array(external_exports.string()),
   attached_document_ids: external_exports.array(external_exports.string()),
+  /**
+   * For a filing read off the insurer's own list of what the family sent in: whose visits it
+   * was for and, where the list says, which dates. Reconcile works out the sessions from these.
+   */
+  provider_id: external_exports.string().nullable().optional(),
+  service_dates: external_exports.array(isoDate).optional(),
   packet_path: external_exports.string().nullable(),
   /** Event id of the parent's approval. Imported (pre-onboarding) submissions have none. */
   approved_by: external_exports.string().nullable(),
@@ -83188,7 +83194,9 @@ var claim2 = external_exports.object({
   lines: external_exports.array(external_exports.object({ id: external_exports.string(), service_date: isoDate, billed: cents.nullable(), session_id: external_exports.string().nullable() })),
   /** Navigation fact from the insurer's claims list; amounts never come from here. */
   portal_status: external_exports.enum(["processing", "held", "finalized", "unknown"]).default("unknown"),
-  network_level: networkLevel.nullable()
+  network_level: networkLevel.nullable(),
+  /** From the insurer's claims list when it gives a span of dates and no notice exists yet. */
+  service_range: external_exports.object({ from: isoDate, to: isoDate }).optional()
 });
 var eobLine = external_exports.object({
   id: external_exports.string(),
@@ -85322,14 +85330,18 @@ async function readPdfText(path) {
 
 // src/flows/statements.ts
 var claimsListEntry = external_exports.object({
-  claim_number: external_exports.string(),
+  /** Null when the list shows a filing the insurer hasn't given a claim number yet. */
+  claim_number: external_exports.string().nullable(),
   confirmation_number: external_exports.string().nullable(),
   received_date: isoDate.nullable(),
   provider_name: external_exports.string(),
   patient_name: external_exports.string(),
   status: external_exports.enum(["processing", "held", "finalized", "unknown"]),
   /** Dates only. Billed and paid amounts are read from EOBs, never from this list. */
-  service_dates: external_exports.array(isoDate)
+  service_dates: external_exports.array(isoDate).default([]),
+  /** When the list shows a span ("11/02 - 11/30") and not each date. A single date is from = to. */
+  service_from: isoDate.nullable().optional(),
+  service_to: isoDate.nullable().optional()
 });
 function importClaimsList(store, entries, portalId) {
   const skipped = [];
@@ -85340,15 +85352,17 @@ function importClaimsList(store, entries, portalId) {
   for (const raw of entries) {
     const e2 = claimsListEntry.parse(raw);
     const patient = resolvePatient(store, e2.patient_name);
+    const label = e2.claim_number ?? e2.confirmation_number ?? "a row with no number";
     if (!patient) {
-      skipped.push(e2.claim_number);
+      skipped.push(label);
       continue;
     }
     const provider2 = resolveProvider(store, e2.provider_name);
     let submissionId = null;
     if (e2.confirmation_number) {
       submissionId = store.list("submissions").find((s2) => s2.confirmation_number === e2.confirmation_number)?.id ?? `sub_${e2.confirmation_number}`;
-      if (!store.get("submissions", submissionId)) {
+      const known = store.get("submissions", submissionId);
+      if (!known) {
         store.upsert("submissions", {
           id: submissionId,
           source: [source],
@@ -85358,11 +85372,20 @@ function importClaimsList(store, entries, portalId) {
           confirmation_number: e2.confirmation_number,
           session_ids: [],
           attached_document_ids: [],
+          provider_id: provider2?.id ?? null,
+          service_dates: e2.service_dates,
           packet_path: null,
           approved_by: null,
           result: "imported"
         });
+      } else if (known.result === "imported" && !known.provider_id && provider2) {
+        store.patch("submissions", known.id, { provider_id: provider2.id, service_dates: e2.service_dates });
       }
+    }
+    if (!e2.claim_number) {
+      if (submissionId && provider2) imported += 1;
+      else skipped.push(label);
+      continue;
     }
     const id = `clm_${e2.claim_number}`;
     const existing2 = store.get("claims", id);
@@ -85377,7 +85400,8 @@ function importClaimsList(store, entries, portalId) {
       received_date: e2.received_date,
       lines: existing2?.lines.length ? existing2.lines : e2.service_dates.map((d2, i2) => ({ id: `${e2.claim_number}#${i2 + 1}`, service_date: d2, billed: null, session_id: null })),
       portal_status: e2.status,
-      network_level: existing2?.network_level ?? null
+      network_level: existing2?.network_level ?? null,
+      ...e2.service_from ? { service_range: { from: e2.service_from, to: e2.service_to ?? e2.service_from } } : existing2?.service_range ? { service_range: existing2.service_range } : {}
     });
     imported += 1;
   }
@@ -85508,7 +85532,7 @@ function syncCasesAndRequests(store, content, result, asOf) {
       id: `req_b02_${slug3(b2.provider_id)}_${yearMonth(b2.service_date)}`,
       kind: "ask_provider",
       what: `Ask ${name(b2.provider_id)} for the ${monthName(yearMonth(b2.service_date))} superbill.`,
-      why: `You paid for ${g2.length} session${g2.length > 1 ? "s" : ""} (${dates(g2)}) and no superbill has been issued, so nothing can be claimed yet.`,
+      why: `${g2.length} session${g2.length > 1 ? "s" : ""} (${dates(g2)}) ${g2.length > 1 ? "have" : "has"} no superbill yet, so nothing can be claimed.`,
       // A provider with no portal sends paperwork by email or on paper; it reaches the workspace by hand.
       where: providers.get(b2.provider_id)?.portal_id ? `Ask me and I'll draft the message. When the superbill arrives, drop it in "Docs to file" (or I'll pick it up from the portal on the next run).` : `Ask me and I'll draft the message. When the superbill arrives, save it into "Docs to file".`,
       amount_at_stake: total(g2),
@@ -85816,6 +85840,90 @@ function orderedRequests(store) {
   return store.list("requests_to_parent").filter((r2) => r2.status === "open").sort((a2, b2) => a2.priority - b2.priority || (a2.due ?? "9999").localeCompare(b2.due ?? "9999") || b2.amount_at_stake - a2.amount_at_stake || a2.id.localeCompare(b2.id));
 }
 
+// src/reconcile/surprises.ts
+var UNFILED = ["charged", "paid_awaiting_superbill", "superbill_needs_fix", "ready_to_file"];
+function surprises(store, asOf) {
+  const out2 = [];
+  const providers = new Map(store.list("providers").map((p) => [p.id, p]));
+  const name = (id) => (id ? providers.get(id)?.display_name : null) ?? "a provider";
+  const sessions = store.list("sessions");
+  const byId = new Map(sessions.map((s2) => [s2.id, s2]));
+  const charged = new Set(sessions.map((s2) => s2.provider_id));
+  const months = (dates) => {
+    const list = uniq(dates.map((d2) => d2.slice(0, 7))).sort();
+    return list.length === 1 ? list[0] : `${list[0]} to ${list.at(-1)}`;
+  };
+  const strangers = /* @__PURE__ */ new Map();
+  for (const c2 of store.list("claims")) {
+    if (c2.provider_id && charged.has(c2.provider_id)) continue;
+    const label = c2.provider_name_as_insurer.trim() || "a blank provider name";
+    const row = strangers.get(label) ?? { claims: 0, matched: /* @__PURE__ */ new Map(), unmatched: 0 };
+    row.claims += 1;
+    for (const l2 of c2.lines) {
+      const s2 = l2.session_id ? byId.get(l2.session_id) : void 0;
+      if (s2) row.matched.set(s2.provider_id, (row.matched.get(s2.provider_id) ?? 0) + 1);
+      else row.unmatched += 1;
+    }
+    strangers.set(label, row);
+  }
+  for (const [label, row] of strangers) {
+    const best = [...row.matched].sort((a2, b2) => b2[1] - a2[1])[0];
+    out2.push({
+      kind: "claims_under_another_name",
+      provider_id: best?.[0] ?? null,
+      found: best ? `The insurer lists ${row.claims} claim${row.claims === 1 ? "" : "s"} under "${label}". ${best[1]} of the visits on them match ${name(best[0])}'s visits by date and amount${row.unmatched ? `; ${row.unmatched} match nothing` : ""}.` : `The insurer lists ${row.claims} claim${row.claims === 1 ? "" : "s"} under "${label}", who isn't one of the therapists you listed, and none of the visits match a bill you have.`,
+      ask: best ? `Are the claims under "${label}" for ${name(best[0])}'s visits?` : `Who is "${label}"? One of your therapists under another name, or someone to leave out?`,
+      answers: [
+        { says: "Yes, same therapist (a substitute, supervisor or billing name)", then: `Add "${label}" to that therapist's also_written_as with claims setup-family, then reconcile.` },
+        { says: "No, leave those claims out", then: "Nothing to run. Say they are left out of the totals." }
+      ]
+    });
+  }
+  for (const [providerId] of providers) {
+    const stale = sessions.filter((s2) => s2.provider_id === providerId && UNFILED.includes(s2.status) && s2.service_date.slice(0, 7) < asOf.slice(0, 7));
+    if (stale.length < 2) continue;
+    out2.push({
+      kind: "looks_unfiled",
+      provider_id: providerId,
+      found: `${stale.length} of ${name(providerId)}'s visits (${months(stale.map((s2) => s2.service_date))}, ${dollars(sum(stale.map((s2) => s2.charge)))}) don't show up at the insurer: no claim, and no filing on the insurer's list that covers them.`,
+      ask: `Have you already sent ${name(providerId)}'s ${months(stale.map((s2) => s2.service_date))} visits to the insurer?`,
+      answers: [
+        { says: "Yes, I filed them", then: `Ask roughly when, then claims prior-submission <root> --provider ${providerId} --period YYYYMM --date <date> for each month, then reconcile.` },
+        { says: "No, not yet", then: "Nothing to run. They stay on the To do list." },
+        { says: "Some of them", then: "Ask which months, record those with claims prior-submission, then reconcile." }
+      ]
+    });
+  }
+  for (const [key, since] of directBillingSince(store)) {
+    const [providerId, year] = key.split("|");
+    out2.push({
+      kind: "joined_network",
+      provider_id: providerId,
+      found: `From ${shortDate(since)} (${year}) the insurer's notices show ${name(providerId)} in network and paid directly.`,
+      ask: `Did ${name(providerId)} join your insurer's network around ${shortDate(since)}?`,
+      answers: [
+        { says: "Yes", then: "Nothing to run: bills before that date stay yours to claim, and later ones are your in-network share." },
+        { says: "No, they are still out of network", then: "Say this needs a call to the insurer, and add it to the To do list as the parent prefers." }
+      ]
+    });
+  }
+  const aside = otherCharges(store).filter((c2) => c2.decision === "undecided");
+  for (const providerId of uniq(aside.map((c2) => c2.session.provider_id))) {
+    const mine = aside.filter((c2) => c2.session.provider_id === providerId);
+    out2.push({
+      kind: "charges_set_aside",
+      provider_id: providerId,
+      found: `${name(providerId)} charged ${mine.length === 1 ? dollars(mine[0].session.charge) : `${mine.length} amounts totalling ${dollars(sum(mine.map((c2) => c2.session.charge)))}`} that ${mine.length === 1 ? "isn't" : "aren't"} clearly for a therapy visit.`,
+      ask: "Leave these out, or count them as money you paid for therapy?",
+      answers: [
+        { says: "Leave them out", then: `claims other-charges <root> --provider ${providerId} --decision leave-out, then reconcile.` },
+        { says: "Count them", then: `claims other-charges <root> --provider ${providerId} --decision count, then reconcile.` }
+      ]
+    });
+  }
+  return out2;
+}
+
 // src/reconcile/rebuild.ts
 var CLAIMABLE = /* @__PURE__ */ new Set(["session", "eval", "camp_day"]);
 function filedDocs(store, types) {
@@ -85981,6 +86089,7 @@ function buildEobs(store, content) {
 function buildClaims(store, work, result) {
   const currentEobs = store.list("eobs").filter((e2) => e2.is_current);
   const numbers = uniq([...store.list("claims").map((c2) => c2.claim_number), ...currentEobs.map((e2) => e2.claim_number)]).sort();
+  const chargesBy = new Set(work.map((w2) => w2.provider_id));
   for (const number4 of numbers) {
     const existing2 = store.get("claims", `clm_${number4}`);
     const eob2 = currentEobs.find((e2) => e2.claim_number === number4);
@@ -85990,8 +86099,10 @@ function buildClaims(store, work, result) {
     const providerId = eobDoc?.provider_id ?? existing2?.provider_id ?? resolveProvider(store, providerName)?.id ?? null;
     const patientId = eobDoc?.patient_id ?? existing2?.patient_id ?? resolvePatient(store, eobData?.patient_name)?.id;
     if (!patientId) continue;
-    const dated = eob2 ? eob2.lines.map((l2) => ({ service_date: l2.service_date, billed: l2.billed })) : (existing2?.lines ?? []).map((l2) => ({ service_date: l2.service_date, billed: null }));
     const candidates = work.filter((w2) => w2.patient_id === patientId && w2.provider_id === providerId && CLAIMABLE.has(w2.kind));
+    const range = existing2?.service_range;
+    const listed = !eob2 && range && !(existing2?.lines ?? []).some((l2) => l2.session_id === null) ? candidates.filter((w2) => w2.service_date >= range.from && w2.service_date <= range.to).map((w2) => w2.service_date).sort() : null;
+    const dated = eob2 ? eob2.lines.map((l2) => ({ service_date: l2.service_date, billed: l2.billed })) : (listed ?? (existing2?.lines ?? []).map((l2) => l2.service_date)).map((d2) => ({ service_date: d2, billed: null }));
     const used = /* @__PURE__ */ new Set();
     const lines = dated.map((line, i2) => {
       const lineId = `${number4}#${i2 + 1}`;
@@ -86001,6 +86112,10 @@ function buildClaims(store, work, result) {
         const exactDates = new Set(dated.map((d2) => d2.service_date));
         match = candidates.filter((w2) => !used.has(w2.id) && !exactDates.has(w2.service_date) && Math.abs(daysBetween(w2.service_date, line.service_date)) <= 3).filter((w2) => line.billed === null || chargeOf(w2) === line.billed).sort((a2, b2) => Math.abs(daysBetween(a2.service_date, line.service_date)) - Math.abs(daysBetween(b2.service_date, line.service_date)))[0];
         mismatch = Boolean(match);
+      }
+      if (!match && line.billed !== null && !chargesBy.has(providerId ?? "")) {
+        const others = work.filter((w2) => w2.patient_id === patientId && CLAIMABLE.has(w2.kind) && !used.has(w2.id) && w2.service_date === line.service_date && chargeOf(w2) === line.billed);
+        if (others.length === 1) match = others[0];
       }
       if (match) used.add(match.id);
       else if (eob2?.payee !== "provider") result.unmatched_claim_lines.push({ claim_number: number4, service_date: line.service_date, billed: line.billed });
@@ -86017,7 +86132,8 @@ function buildClaims(store, work, result) {
       received_date: existing2?.received_date ?? null,
       lines: lines.map(({ id, service_date, billed, session_id }) => ({ id, service_date, billed, session_id })),
       portal_status: eob2 ? "finalized" : existing2?.portal_status ?? "unknown",
-      network_level: eob2?.network_level ?? existing2?.network_level ?? null
+      network_level: eob2?.network_level ?? existing2?.network_level ?? null,
+      ...existing2?.service_range ? { service_range: existing2.service_range } : {}
     });
     for (const line of lines) line.match?.claim_lines.push({ claim: claim3, line_id: line.id, date_mismatch: line.mismatch });
     for (const notice of store.list("eobs").filter((e2) => e2.claim_number === number4)) {
@@ -86044,6 +86160,12 @@ function linkSubmissions(store, work) {
     const claims = store.list("claims").filter((c2) => c2.submission_ids.includes(submission2.id));
     if (submission2.result === "imported") {
       sessionIds = uniq([...sessionIds, ...claims.flatMap((c2) => c2.lines.map((l2) => l2.session_id).filter((id) => Boolean(id)))]);
+      const attached = work.filter((w2) => w2.superbills.some((s2) => submission2.attached_document_ids.includes(s2.doc.id)));
+      const dates = submission2.service_dates ?? [];
+      const listed = !submission2.provider_id ? [] : work.filter(
+        (w2) => w2.provider_id === submission2.provider_id && CLAIMABLE.has(w2.kind) && (dates.length > 0 ? dates.includes(w2.service_date) : w2.claim_lines.length === 0 && w2.service_date <= submission2.date && w2.superbills.some((s2) => (s2.doc.issue_date ?? s2.doc.created_at.slice(0, 10)) <= submission2.date))
+      );
+      sessionIds = uniq([...sessionIds, ...attached.map((w2) => w2.id), ...listed.map((w2) => w2.id)]);
       store.patch("submissions", submission2.id, { session_ids: sessionIds });
     }
     for (const id of sessionIds) work.find((w2) => w2.id === id)?.submission_ids.push(submission2.id);
@@ -86130,7 +86252,7 @@ function deriveStatuses(store, content, work, asOf, result) {
     } else {
       const outcomes = outcomesFor(store, content, w2).sort((a2, b2) => RANK[a2.state] - RANK[b2.state]);
       const primary = outcomes[0];
-      if (!paidEvidence) {
+      if (!paidEvidence && superbill) {
         add("B01", {
           amount: charge,
           message: `${who} charged ${dollars(charge)} for ${when}, and there's no receipt or other proof it was paid.`,
@@ -86195,6 +86317,10 @@ function deriveStatuses(store, content, work, asOf, result) {
             }
             break;
           case "denied": {
+            if (o2.eob && w2.submission_ids.some((id) => store.must("submissions", id).date > o2.eob.notice_date)) {
+              status = "submitted";
+              break;
+            }
             status = "denied";
             const code = row?.break_code ?? "B09";
             const open2 = cases.find((c2) => c2.type === "appeal" && c2.claim_refs.includes(o2.claim.claim_number));
@@ -86297,10 +86423,10 @@ function deriveStatuses(store, content, work, asOf, result) {
             message: `${who} charged ${dollars(charge)} for ${when}, but that date isn't on the ${monthName(covering.period)} superbill.`,
             next_action: "Was it a no-show or late cancel, or is it missing from the superbill?"
           });
-        } else if (paidEvidence && w2.paid_date && daysBetween(w2.paid_date, asOf) > provider2.superbill_days) {
+        } else if (daysBetween(w2.paid_date ?? w2.service_date, asOf) > provider2.superbill_days) {
           add("B02", {
             amount: charge,
-            message: `The ${when} session with ${who} was paid on ${shortDate(w2.paid_date)} and no superbill has been issued.`,
+            message: paidEvidence && w2.paid_date ? `The ${when} session with ${who} was paid on ${shortDate(w2.paid_date)} and no superbill has been issued.` : `${who} charged ${dollars(charge)} for ${when} and no superbill has come for it.`,
             next_action: "Request a superbill from the provider."
           });
         }
@@ -86533,7 +86659,7 @@ function gapSummary(store, content, planYear) {
 // src/reconcile/types.ts
 var BREAK_CODES = {
   B01: "Charge with no payment evidence",
-  B02: "Paid session with no superbill",
+  B02: "Session with no superbill",
   B03: "Superbill fails pre-flight",
   B04: "Superbill line not submitted",
   B05: "Submitted, no claim visible",
@@ -87049,6 +87175,7 @@ claims provider <root> <provider.json>
 claims portal <root> <portal.json>
 claims import-case <root> <case.json>   (claims import-case --example prints the shape)
 claims prior-submission <root> --provider <id> --period YYYYMM --date YYYY-MM-DD [--confirmation N]
+claims surprises <root> [--as-of YYYY-MM-DD]
 claims other-charges <root> [--provider <id>] [--decision leave-out|count] [--set-aside <session id>[,<session id>]]
 claims cases <root>
 claims case <root> <case id> [--as-of YYYY-MM-DD]
@@ -87324,6 +87451,10 @@ async function main() {
       const event2 = store.appendEvent({ actor: "parent", type: "parent_statement", data: { kind: "other-charges", decision, provider_id: flags.provider ?? null } });
       for (const s2 of waiting) store.upsert("sessions", { ...s2, status_override: { status: decision === "leave-out" ? "excluded" : "not_claimable", reason: decision === "leave-out" ? "Not a therapy charge; left out by the parent." : "Counted by the parent as money paid for therapy; not for a visit, so it can't be claimed.", event_id: event2.id } });
       out({ decided: waiting.length, decision, say: "Run reconcile and rebuild the dashboard so the totals reflect it." });
+      break;
+    }
+    case "surprises": {
+      out(surprises(openStore(positional[0]), flags["as-of"] ?? today()));
       break;
     }
     case "prior-submission": {

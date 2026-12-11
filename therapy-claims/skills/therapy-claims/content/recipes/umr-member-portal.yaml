@@ -2,7 +2,7 @@
 # and filters. Not yet run end to end by the plugin, so unverified. The claim form is not in
 # this version; it is added together with the engine support its extra steps need.
 id: umr-member-portal
-version: 5
+version: 6
 verified: false
 match: { url_pattern: "https://member.umr.com/*" }
 signed_in_marker: { text_any: ["Claims and EOBs", "Message center"] }
@@ -52,6 +52,9 @@ gotchas:
   - "One claim can have more than one EOB on the same day. Each row is its own document."
   - "Letters have no number. A letter is told apart by its date, its description and its place among identical rows."
   - "The provider column is written LAST,FIRST,CREDENTIAL and is sometimes blank or names the practice owner."
-  - "EOBs for visits an in-network provider billed directly are listed too. They are out of scope; only member-submitted claims are followed."
+  - "EOBs for visits an in-network provider billed directly are listed too. Collect them for the family's own therapists: they count toward the deductible and out-of-pocket maximum, and a therapist can join the network partway through a year."
+  - "The child's full claims list is under Claims and EOBs, Medical claims. Set Person to the child and Time period to All (last 24 months), press Apply, switch from Card view to List view, and choose 200 items per page. Each row gives the claim number, provider, dates of service and status (Completed or In-process). An In-process claim has no EOB yet: this list is the only place it shows. Read numbers, names, dates and status only, never the amounts."
+  - "Member-submitted claims rows usually show a transaction number, the provider as the family typed it and the submission date, with no claim number and no service date. Choose 200 items per page."
+  - "Some EOB rows, often denials asking for more information, have a blank provider. They still belong to the person the list is filtered to."
   - "Never open 'Direct deposit authorization' or 'Submit other medical insurance'."
   - "Claims are shown for a rolling 24 months by service date."
