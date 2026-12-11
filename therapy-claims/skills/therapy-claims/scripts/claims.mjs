@@ -86598,6 +86598,31 @@ function providerLabel(store, claimNumbers) {
   );
   return names2.join(", ");
 }
+function findingLines(store, findings) {
+  const claims = new Map(store.list("claims").map((c2) => [c2.claim_number, c2]));
+  const eobs = new Map(store.list("eobs").filter((e2) => e2.is_current).map((e2) => [e2.claim_number, e2]));
+  const lines = [];
+  const byProvider = /* @__PURE__ */ new Map();
+  for (const f2 of findings) {
+    if (f2.kind === "decrease") continue;
+    const providerId = f2.kind === "network_level" && f2.claim_number ? claims.get(f2.claim_number)?.provider_id : null;
+    if (!providerId) lines.push(f2.message);
+    else byProvider.set(providerId, [...byProvider.get(providerId) ?? [], f2]);
+  }
+  for (const [providerId, list] of byProvider) {
+    if (list.length === 1) {
+      lines.push(list[0].message);
+      continue;
+    }
+    const who = store.get("providers", providerId)?.display_name ?? "one provider";
+    const first = list.map((f2) => f2.as_of).sort()[0];
+    const levels = uniq(list.map((f2) => eobs.get(f2.claim_number)?.network_level));
+    const as2 = levels.length === 1 ? levels[0] === "in" ? "in network" : "out of network" : "at a different network level";
+    const onFile = levels.length === 1 ? levels[0] === "in" ? "out of network" : "in network" : "differently";
+    lines.push(`${list.length} claims for ${who} since ${shortDate(first)} were processed ${as2}, but ${who} is on file as ${onFile}. If they ${levels[0] === "in" ? "joined" : "left"} the network, tell me the date and I'll update it.`);
+  }
+  return lines;
+}
 function monthRows(store, facts) {
   const providers = new Map(store.list("providers").map((p) => [p.id, p]));
   const todo = orderedRequests(store);
@@ -86885,7 +86910,7 @@ function yearView(store, content, reconciliation, year, asOf, label) {
       next_claim_text: { oon: posOon ? nextClaimText(posOon, "oon") : null, in: posIn ? nextClaimText(posIn, "in") : null },
       next_claim: nextClaim,
       to_reach: toReach,
-      findings: accumulatorFindings(store, content.profile.slug).filter((f2) => year === null || f2.as_of.startsWith(String(accYear))).map((f2) => f2.message)
+      findings: findingLines(store, accumulatorFindings(store, content.profile.slug).filter((f2) => year === null || f2.as_of.startsWith(String(accYear))))
     }
   };
 }
