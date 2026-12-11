@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "source": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "canonical": {
+      "type": "string",
+      "pattern": "^[A-Za-z]+(-[A-Za-z]+)+$"
+    },
+    "display_name": {
+      "type": "string"
+    },
+    "aliases": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "discipline": {
+      "type": "string",
+      "enum": [
+        "SLP",
+        "OT",
+        "PT",
+        "ABA",
+        "ABA-Camp",
+        "MH"
+      ]
+    },
+    "credentials": {
+      "type": "string"
+    },
+    "npi_individual": {
+      "type": "string"
+    },
+    "npi_group": {
+      "type": "string"
+    },
+    "tin": {
+      "type": "string"
+    },
+    "practice_name": {
+      "type": "string"
+    },
+    "insurer_accepted_facility_name": {
+      "type": "string"
+    },
+    "address": {
+      "type": "string"
+    },
+    "billing_entity": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "npi": {
+          "type": "string"
+        },
+        "tin": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "network_status": {
+      "default": {},
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "enum": [
+          "in",
+          "oon"
+        ]
+      }
+    },
+    "portal_id": {
+      "type": "string"
+    },
+    "superbill_days": {
+      "default": 7,
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "id",
+    "created_at",
+    "updated_at",
+    "source",
+    "canonical",
+    "display_name",
+    "discipline"
+  ]
+}

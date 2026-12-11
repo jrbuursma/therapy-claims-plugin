@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "source": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "path": {
+      "type": "string"
+    },
+    "original_name": {
+      "type": "string"
+    },
+    "doc_type": {
+      "type": "string",
+      "enum": [
+        "Invoice",
+        "Receipt",
+        "Superbill",
+        "EOB",
+        "RecordsRequest",
+        "AppealDecision",
+        "Appeal",
+        "LMN",
+        "PlanOfCare",
+        "Eval",
+        "Referral",
+        "RecordsPacket",
+        "Letter"
+      ]
+    },
+    "doc_type_seq": {
+      "default": 1,
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "provider_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "patient_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "period": {
+      "type": "string",
+      "pattern": "^\\d{6}$"
+    },
+    "issue_date": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "claim_ref": {
+      "type": "string"
+    },
+    "total": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "text_hash": {
+      "type": "string"
+    },
+    "extracted": {},
+    "extraction_confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "arithmetic_ok": {
+      "type": "boolean"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "inbox",
+        "filed",
+        "duplicate"
+      ]
+    },
+    "duplicate_of": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "created_at",
+    "updated_at",
+    "source",
+    "path",
+    "original_name",
+    "doc_type",
+    "provider_id",
+    "patient_id",
+    "period",
+    "issue_date",
+    "claim_ref",
+    "total",
+    "text_hash",
+    "status"
+  ]
+}

@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "source": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "patient_id": {
+      "type": "string"
+    },
+    "provider_id": {
+      "type": "string"
+    },
+    "service_date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "cpt": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "units": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "charge": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "session",
+        "eval",
+        "no_show",
+        "late_cancel",
+        "camp_day",
+        "admin_fee"
+      ]
+    },
+    "refs": {
+      "type": "object",
+      "properties": {
+        "invoice_lines": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "provider_payment_ids": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "superbill_lines": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "submission_ids": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "claim_lines": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "eob_lines": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "payment_ids": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "check_ids": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "charged",
+        "paid_awaiting_superbill",
+        "ready_to_file",
+        "superbill_needs_fix",
+        "submitted",
+        "processing",
+        "held_for_records",
+        "denied",
+        "applied_to_deductible",
+        "paid_awaiting_check",
+        "reimbursed",
+        "reimbursed_final",
+        "not_claimable",
+        "denied_final",
+        "excluded",
+        "written_off_by_parent"
+      ]
+    },
+    "status_override": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "reimbursed_final",
+            "not_claimable",
+            "denied_final",
+            "excluded",
+            "written_off_by_parent"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "event_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "reason",
+        "event_id"
+      ]
+    },
+    "break_codes": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "id",
+    "created_at",
+    "updated_at",
+    "source",
+    "patient_id",
+    "provider_id",
+    "service_date",
+    "cpt",
+    "units",
+    "charge",
+    "kind",
+    "refs",
+    "status"
+  ]
+}

@@ -1,0 +1,320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "source": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "records",
+        "appeal",
+        "network_gap",
+        "corrected_claim",
+        "status_inquiry",
+        "call",
+        "accumulator_check",
+        "recipe_discovery"
+      ]
+    },
+    "title": {
+      "type": "string"
+    },
+    "provider_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "claim_refs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "session_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "amount_at_issue": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "deadline": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "open",
+        "drafted",
+        "awaiting_approval",
+        "sent",
+        "waiting_on_insurer",
+        "won",
+        "lost",
+        "closed",
+        "excluded"
+      ]
+    },
+    "gap_status": {
+      "type": "string",
+      "enum": [
+        "not_requested",
+        "requested",
+        "granted",
+        "denied",
+        "excluded"
+      ]
+    },
+    "insurer_case_number": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "level": {
+      "default": 1,
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "artifacts": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "evidence": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "description": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "date",
+          "description",
+          "path"
+        ]
+      }
+    },
+    "draft": {
+      "default": null,
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "template": {
+              "type": "string"
+            },
+            "template_version": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "drafted_on": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "channel": {
+              "type": "string",
+              "enum": [
+                "fax",
+                "mail",
+                "portal",
+                "call",
+                "email"
+              ]
+            },
+            "destination": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "sha256"
+                ]
+              }
+            },
+            "summary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "template",
+            "template_version",
+            "drafted_on",
+            "channel",
+            "destination",
+            "files",
+            "summary"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "approved_by": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sent": {
+      "default": null,
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "date": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            "channel": {
+              "type": "string"
+            },
+            "confirmation": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "date",
+            "channel",
+            "confirmation"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "break_code": {
+      "type": "string"
+    },
+    "template": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "outcome": {
+      "default": null,
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "result": {
+              "type": "string"
+            },
+            "recovered": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "date": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            }
+          },
+          "required": [
+            "result",
+            "recovered",
+            "date"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "notes": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "created_at",
+    "updated_at",
+    "source",
+    "type",
+    "title",
+    "provider_id",
+    "claim_refs",
+    "session_ids",
+    "amount_at_issue",
+    "deadline",
+    "status",
+    "insurer_case_number"
+  ]
+}

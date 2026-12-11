@@ -1,0 +1,291 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "source": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "claim_number": {
+      "type": "string"
+    },
+    "notice_date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "service_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "billed": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "not_allowed": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "allowed": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "plan_paid": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "deductible": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "coinsurance": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "other_member": {
+            "default": 0,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "not_covered": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "member_owes": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "remark_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "session_id": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "service_date",
+          "code",
+          "billed",
+          "not_allowed",
+          "allowed",
+          "plan_paid",
+          "deductible",
+          "coinsurance",
+          "not_covered",
+          "member_owes",
+          "remark_codes"
+        ]
+      }
+    },
+    "totals": {
+      "type": "object",
+      "properties": {
+        "billed": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "not_allowed": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "allowed": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "plan_paid": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "deductible": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "coinsurance": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "not_covered": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "billed",
+        "not_allowed",
+        "allowed",
+        "plan_paid",
+        "deductible",
+        "coinsurance",
+        "not_covered"
+      ]
+    },
+    "payee": {
+      "type": "string",
+      "enum": [
+        "member",
+        "provider",
+        "none"
+      ]
+    },
+    "payment_date": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "check_number": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "network_level": {
+      "type": "string",
+      "enum": [
+        "in",
+        "oon"
+      ]
+    },
+    "plan_year": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "document_id": {
+      "type": "string"
+    },
+    "is_current": {
+      "type": "boolean"
+    },
+    "remarks": {
+      "default": {},
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "meaning": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "allowed_cut",
+              "deductible",
+              "coinsurance",
+              "records_requested",
+              "missing_info",
+              "provider_name",
+              "medical_necessity",
+              "timely_filing",
+              "duplicate",
+              "not_covered",
+              "info_only"
+            ]
+          }
+        },
+        "required": [
+          "meaning",
+          "category"
+        ]
+      }
+    },
+    "insurer_phone": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "appeals_address": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "created_at",
+    "updated_at",
+    "source",
+    "claim_number",
+    "notice_date",
+    "version",
+    "lines",
+    "totals",
+    "payee",
+    "payment_date",
+    "check_number",
+    "network_level",
+    "plan_year",
+    "document_id",
+    "is_current"
+  ]
+}

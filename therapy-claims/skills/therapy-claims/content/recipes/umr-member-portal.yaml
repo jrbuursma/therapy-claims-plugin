@@ -1,0 +1,57 @@
+# Draft from a read-only look at the live member portal in December 2026: menus, lists, columns
+# and filters. Not yet run end to end by the plugin, so unverified. The claim form is not in
+# this version; it is added together with the engine support its extra steps need.
+id: umr-member-portal
+version: 5
+verified: false
+match: { url_pattern: "https://member.umr.com/*" }
+signed_in_marker: { text_any: ["Claims and EOBs", "Message center"] }
+sign_in_marker: { url_contains: "healthsafe-id.com" }
+documents:
+  - doc_type: EOB
+    navigate: ["Message center", "Explanation of benefits"]
+    filters:
+      - { label: "Person", choose: "{{patient}}" }
+      - { label: "EOB time period", choose: "{{longest}}" }
+    apply: "Apply"
+    list_item: { identifier_column: "Claim #", date_column: "EOB date", date_format: "MM/DD/YY", patient_column: "Person", provider_column: "Provider" }
+    download: { action: "open_then_save", target: "^EOB", method: "viewer_frame" }
+    next_page: "Next page"
+  - doc_type: Letter
+    navigate: ["Message center", "Letters"]
+    list_item: { description_column: "Description", date_column: "Date", date_format: "MM/DD/YYYY", patient_column: "Name" }
+    download: { action: "open_then_save", target: "^View$" }
+plan_documents:
+  navigate: ["Coverage and benefits", "Plan documents"]
+  apply: "Apply"
+  target: "summary plan description"
+  method: "popup_address"
+  note: "Choose the plan effective date that covers the year you are working on before pressing Apply. The booklet is long (about a hundred pages)."
+account_details:
+  navigate: ["ID card"]
+  look_for: ["member name", "member ID", "group number", "plan or employer name", "everyone covered by the plan"]
+  note: "The Person filter on Message center, Explanation of benefits lists everyone covered. Dates of birth may be under My account. Read only; open nothing that changes a setting."
+claims_list:
+  navigate: ["Claims and EOBs", "Member-submitted claims"]
+  columns: { confirmation_number: "Transaction number", patient_name: "Person", provider_name: "Provider", received_date: "Submission date", status: "Status" }
+  note: "Set Person to the child and Time period to the longest offered, then Apply: the list opens on the account holder and the last 30 days. Dates and statuses only. Never read amounts from this list."
+accumulators:
+  navigate: ["Home"]
+provider_directory:
+  navigate: ["Find costs and care"]
+  filters: ["specialty", "pediatric", "ZIP"]
+gotchas:
+  - "The Download link above the EOB list is not a bulk download. It opens each ticked row's EOB in its own new tab, the same as pressing each EOB link, and stops with a pop-up warning if the browser blocks the tabs. Don't use it."
+  - "Fastest way to an EOB, seen working in December 2026 at two to three seconds a document with no click and no new tab: the EOB link calls a view function on the page that takes the row's claim number, asks for a fresh stamp, then asks for a viewer address. Make those two requests with the page's own request helper, load the viewer address in a hidden frame, and the file appears there as an embedded PDF within a second or two. In that test one attempt of four got no file within twenty seconds; give such a document a second try. An EOB file can be over a megabyte."
+  - "Document links open a pop-up that is pointed at the real file a few seconds later. Fetching the pop-up's first address returns an error page, so use the pop-up method and wait before reading its address."
+  - "Sign-in happens on a separate identity site, then returns to the member home page. The parent does it."
+  - "The address bar barely changes between pages. Tell pages apart by their heading, never by the address, and never record the address: it carries a query string."
+  - "Every list opens on the last 30 days. Choose the longest period offered before reading."
+  - "Lists show ten rows a page. Read every page."
+  - "The EOB link opens the PDF in a new browser tab. A new notice reads 'EOB - NEW'."
+  - "One claim can have more than one EOB on the same day. Each row is its own document."
+  - "Letters have no number. A letter is told apart by its date, its description and its place among identical rows."
+  - "The provider column is written LAST,FIRST,CREDENTIAL and is sometimes blank or names the practice owner."
+  - "EOBs for visits an in-network provider billed directly are listed too. They are out of scope; only member-submitted claims are followed."
+  - "Never open 'Direct deposit authorization' or 'Submit other medical insurance'."
+  - "Claims are shown for a rolling 24 months by service date."

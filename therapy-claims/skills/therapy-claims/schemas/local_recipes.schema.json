@@ -1,0 +1,534 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "source": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "portal_id": {
+      "type": "string"
+    },
+    "recipe": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "verified": {
+          "default": false,
+          "type": "boolean"
+        },
+        "match": {
+          "type": "object",
+          "properties": {
+            "url_pattern": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "url_pattern"
+          ]
+        },
+        "signed_in_marker": {
+          "type": "object",
+          "properties": {
+            "text_any": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "text_any"
+          ]
+        },
+        "sign_in_marker": {
+          "type": "object",
+          "properties": {
+            "url_contains": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "url_contains"
+          ]
+        },
+        "documents": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "doc_type": {
+                "type": "string"
+              },
+              "label_patterns": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "navigate": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "section": {
+                "type": "string"
+              },
+              "show_all": {
+                "type": "string"
+              },
+              "filters": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "choose": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "choose"
+                  ]
+                }
+              },
+              "apply": {
+                "type": "string"
+              },
+              "list_item": {
+                "type": "object",
+                "properties": {
+                  "identifier_regex": {
+                    "type": "string"
+                  },
+                  "identifier_column": {
+                    "type": "string"
+                  },
+                  "description_column": {
+                    "type": "string"
+                  },
+                  "date_column": {
+                    "type": "string"
+                  },
+                  "date_format": {
+                    "type": "string"
+                  },
+                  "amount_column": {
+                    "type": "string"
+                  },
+                  "patient_column": {
+                    "type": "string"
+                  },
+                  "provider_column": {
+                    "type": "string"
+                  }
+                }
+              },
+              "download": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "click",
+                      "open_then_click",
+                      "open_then_save"
+                    ]
+                  },
+                  "target": {
+                    "type": "string"
+                  },
+                  "close": {
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action",
+                  "target"
+                ]
+              },
+              "next_page": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "doc_type",
+              "navigate",
+              "list_item",
+              "download"
+            ]
+          }
+        },
+        "claims_list": {
+          "type": "object",
+          "properties": {
+            "navigate": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "columns": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "navigate",
+            "columns"
+          ]
+        },
+        "accumulators": {
+          "type": "object",
+          "properties": {
+            "navigate": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "navigate"
+          ]
+        },
+        "provider_directory": {
+          "type": "object",
+          "properties": {
+            "navigate": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "filters": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "navigate",
+            "filters"
+          ]
+        },
+        "plan_documents": {
+          "type": "object",
+          "properties": {
+            "navigate": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "filters": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "choose": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "choose"
+                ]
+              }
+            },
+            "apply": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "method": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "navigate",
+            "target"
+          ]
+        },
+        "account_details": {
+          "type": "object",
+          "properties": {
+            "navigate": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "look_for": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "navigate",
+            "look_for"
+          ]
+        },
+        "claim_form": {
+          "type": "object",
+          "properties": {
+            "navigate": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "text",
+                      "select",
+                      "date",
+                      "file",
+                      "button",
+                      "choice"
+                    ]
+                  },
+                  "ask": {
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "step": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "per_service": {
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "format": {
+                    "type": "string"
+                  },
+                  "clear_first": {
+                    "default": false,
+                    "type": "boolean"
+                  },
+                  "dismiss_picker": {
+                    "type": "string"
+                  },
+                  "gotcha": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "kind"
+                ]
+              }
+            },
+            "review": {
+              "type": "object",
+              "properties": {
+                "marker_text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "marker_text"
+              ]
+            },
+            "submit": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "target"
+              ]
+            },
+            "confirmation": {
+              "type": "object",
+              "properties": {
+                "marker_text": {
+                  "type": "string"
+                },
+                "identifier_regex": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "marker_text",
+                "identifier_regex"
+              ]
+            }
+          },
+          "required": [
+            "navigate",
+            "fields",
+            "review",
+            "submit",
+            "confirmation"
+          ]
+        },
+        "gotchas": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "selfcheck": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "match",
+        "signed_in_marker",
+        "sign_in_marker"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "in_use",
+        "superseded"
+      ]
+    },
+    "confirmed_doc_types": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "unrecognized": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "proposal": {
+      "default": null,
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "digest": {
+              "type": "string"
+            },
+            "approved_by": {
+              "type": "string"
+            },
+            "sent_at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ack": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "digest",
+            "approved_by",
+            "sent_at",
+            "ack"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "created_at",
+    "updated_at",
+    "source",
+    "portal_id",
+    "recipe",
+    "status"
+  ]
+}

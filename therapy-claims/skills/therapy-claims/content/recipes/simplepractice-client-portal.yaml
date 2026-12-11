@@ -1,0 +1,41 @@
+# Layout checked read-only against a live client portal in December 2026 (lists, labels, and
+# where the Download control is). Not yet run end to end by the plugin, so still unverified.
+id: simplepractice-client-portal
+version: 4
+verified: false
+match: { url_pattern: "https://*.clientsecure.me/*" }
+signed_in_marker: { text_any: ["Billing & Payments"] }
+sign_in_marker: { url_contains: "/sign-in" }
+account_details:
+  navigate: ["Billing & Payments"]
+  look_for: ["practice name", "clinician name", "client name", "kind of therapy"]
+  note: "The button that opens the profile menu shows the client's name; when one login has several clients it is also the switcher. The clinician and the kind of therapy are on the most recent invoice or statement for insurance reimbursement; open one to read it, download nothing yet."
+documents:
+  - doc_type: Superbill
+    label_patterns: ["Statement for Insurance Reimbursement"]
+    navigate: ["Billing & Payments"]
+    section: "Insurance Reimbursement Statements"
+    show_all: "View All"
+    list_item: { identifier_regex: "#([A-Za-z0-9-]+)", date_column: "Date", date_format: "MMM DD, YYYY", amount_column: "Amount" }
+    download: { action: "open_then_click", target: "^Download$", close: "^close .* dialog$", method: "opened_address" }
+  - doc_type: Invoice
+    label_patterns: ["Invoice"]
+    navigate: ["Billing & Payments"]
+    section: "Invoices"
+    show_all: "View All"
+    list_item: { identifier_regex: "#([A-Za-z0-9-]+)", date_column: "Date", date_format: "MMM DD, YYYY", amount_column: "Charges" }
+    download: { action: "open_then_click", target: "^Download$", close: "^close .* dialog$", method: "opened_address" }
+  - doc_type: Receipt
+    label_patterns: ["Receipt"]
+    navigate: ["Billing & Payments"]
+    section: "Receipts"
+    show_all: "View All"
+    list_item: { identifier_regex: "#([A-Za-z0-9-]+)", date_column: "Date", date_format: "MMM DD, YYYY" }
+    download: { action: "open_then_click", target: "^Download$", close: "^close .* dialog$", method: "opened_address" }
+gotchas:
+  - "Sign-in is a link sent by email, or Google. The parent does it; wait for the Billing & Payments tab."
+  - "Sign out is inside the profile menu, so it is not a signed-in marker you can see."
+  - "The section called Statements holds monthly account statements. They are not superbills; leave them."
+  - "A row opens the document on the same page. Download is at the top right; it saves the PDF and opens a blank tab, which can be closed."
+  - "One sign-in can cover more than one client. The profile button in the header shows whose documents are listed."
+selfcheck: { expected_after_download: "file in Downloads with .pdf within 20s" }

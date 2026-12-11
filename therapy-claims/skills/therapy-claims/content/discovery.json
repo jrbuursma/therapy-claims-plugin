@@ -1,0 +1,71 @@
+{
+  "version": 2,
+  "note": "Vocabulary for recipe discovery (PRD 9.3): the words portals use for each kind of document. Data for the local tool; it describes portals in general, never a family.",
+  "doc_type_labels": {
+    "Superbill": [
+      "Statement for Insurance Reimbursement",
+      "Insurance Reimbursement Statement",
+      "Insurance statement",
+      "Superbill"
+    ],
+    "Invoice": [
+      "Invoice",
+      "Billing statement"
+    ],
+    "Receipt": [
+      "Payment receipt",
+      "Receipt"
+    ],
+    "EOB": [
+      "Explanation of Benefits",
+      "EOB"
+    ],
+    "Letter": [
+      "Request for records",
+      "Appeal decision",
+      "Letter"
+    ]
+  },
+  "sign_out_labels": [
+    "Sign out",
+    "Log out",
+    "Logout",
+    "Sign off"
+  ],
+  "date_headers": [
+    "Date",
+    "Notice date",
+    "Issued",
+    "Date issued",
+    "Statement date"
+  ],
+  "amount_headers": [
+    "Amount",
+    "Total",
+    "Charge",
+    "Balance"
+  ],
+  "plan_document_labels": [
+    "Summary plan description",
+    "Plan document",
+    "Benefit booklet",
+    "Benefits booklet",
+    "Certificate of coverage",
+    "Evidence of coverage",
+    "Member handbook",
+    "Plan booklet",
+    "Summary of benefits and coverage"
+  ],
+  "plan_document_menus": [
+    "Plan documents",
+    "Coverage and benefits",
+    "Benefits",
+    "Benefits and coverage",
+    "My plan",
+    "Plan details",
+    "Forms and documents",
+    "Documents",
+    "Resources",
+    "Member resources"
+  ]
+}

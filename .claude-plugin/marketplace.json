@@ -1,0 +1,14 @@
+{
+  "name": "therapy-claims-tools",
+  "owner": {
+    "name": "Therapy Claims"
+  },
+  "description": "Keeps a child's out-of-network therapy claims in order on the parent's own computer.",
+  "plugins": [
+    {
+      "name": "therapy-claims",
+      "source": "./therapy-claims",
+      "description": "Audits a child's out-of-network therapy claims on the parent's own computer: collects and files the paperwork, reconciles every session, and prepares what to file, chase and appeal. The parent signs in and approves; nothing else leaves the machine."
+    }
+  ]
+}

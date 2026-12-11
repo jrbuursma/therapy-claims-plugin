@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "source": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "schema_version": {
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "workspace_root": {
+      "type": "string"
+    },
+    "audit_start": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "follow_up_days": {
+      "default": 14,
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "claim_inquiry_days": {
+      "default": 30,
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "submission_visible_days": {
+      "default": 21,
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "superbill_reminder_days": {
+      "default": 7,
+      "type": "integer",
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "schedules": {
+      "default": {
+        "weekly_run": null,
+        "daily_inbox_scan": null
+      },
+      "type": "object",
+      "properties": {
+        "weekly_run": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "daily_inbox_scan": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "weekly_run",
+        "daily_inbox_scan"
+      ]
+    },
+    "recipe_versions": {
+      "default": {},
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      }
+    },
+    "entitlement_cache": {}
+  },
+  "required": [
+    "id",
+    "created_at",
+    "updated_at",
+    "source",
+    "schema_version",
+    "workspace_root",
+    "audit_start"
+  ]
+}

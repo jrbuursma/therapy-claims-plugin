@@ -1,0 +1,95 @@
+{
+  "version": 4,
+  "note": "Ways to save a document from a signed-in portal page without the browser's Save box, in the order to try them on a portal that is new. Data for the local tool; it describes browsers and portals in general, never a family.",
+  "rules": [
+    "A file counts only when its first bytes are %PDF-. A sign-in page or an error page that comes back instead means this method failed here.",
+    "Only fetch an address on the portal's own site, inside the signed-in page. Never fetch another site.",
+    "Never write down, print or return an address, a cookie or a header. The file's bytes stay in the page until they are handed to the disk the way 'handoff' describes; they never pass through the assistant.",
+    "Click with a real click from the browser tool. A click made by script is blocked as a pop-up, and can leave a Save box on the parent's screen.",
+    "Put back anything you wrapped on the page, and close any tab or window a click opened, before moving on.",
+    "Try each method once per portal and kind of document. If none works, stop and tell the parent; don't keep clicking."
+  ],
+  "speed": [
+    "Download first, read later. Don't open or read a document while others on this portal are still waiting.",
+    "When the working method needs no click per document (the link's own address), fetch a whole page of rows in one script, one after another with a short pause, and hand them over under their hand-off names in the same script.",
+    "When the method needs a real click per document, keep everything else out of the loop: click, fetch, hand over, next. Check the files once per page of rows, not once per file.",
+    "Pick up files once per batch.",
+    "If a fetch returns a sign-in page instead of a PDF, the portal has signed the parent out: stop the batch at once and ask them to sign in again. Don't keep trying the rest.",
+    "A script that works through many documents can outlast the call that started it. Start it, have it keep a count of done and failed in a page variable, and look in on it every so often instead of waiting on it.",
+    "When many files are handed over in a row, the browser may ask once whether this site may download multiple files. Tell the parent beforehand to press Allow."
+  ],
+  "methods": [
+    {
+      "id": "link_address",
+      "name": "The link's own address",
+      "when": "The control that downloads or opens the document is a link whose address is on the portal's own site.",
+      "steps": [
+        "Read the link's address from the page without clicking it.",
+        "Fetch it inside the page with the signed-in session and read the bytes."
+      ]
+    },
+    {
+      "id": "opened_address",
+      "name": "The address the button opens",
+      "when": "The control is a button, and clicking it opens the file directly in a new tab or window.",
+      "steps": [
+        "Wrap the page's window-opening function so it notes the address it is asked to open and opens nothing.",
+        "Click the control with a real click.",
+        "Put the function back, then fetch the noted address inside the page and read the bytes."
+      ]
+    },
+    {
+      "id": "popup_address",
+      "name": "The address a pop-up ends up at",
+      "when": "The click opens a pop-up that the portal then points at the real file, often with a one-time code. Fetching the first address gives an error page.",
+      "steps": [
+        "Wrap the page's window-opening function so it still opens the window and keeps hold of it.",
+        "Click the control with a real click and wait about five seconds.",
+        "Read the pop-up's current address from the page that opened it, fetch that address inside the page and read the bytes.",
+        "Close the pop-up and put the function back."
+      ]
+    },
+    {
+      "id": "viewer_frame",
+      "name": "The portal's own viewer, in a hidden frame",
+      "when": "The document link runs a function on the page that asks the portal for a viewer address and opens it in a new window, and the viewer then shows the file inside itself. Needs no click, so it is the fastest way through a long list.",
+      "steps": [
+        "Read the function the document link calls, without clicking the link. Note the requests it makes to get the viewer's address and what it takes from the row (usually the document's number).",
+        "Make those same requests for one document with the page's own request helper, so the portal's usual checks are sent. Open no window.",
+        "Load the viewer's address in a hidden frame on the page. Wait up to twenty seconds for a frame or embedded file inside it whose address is the file itself, then fetch that address inside the page and read the bytes.",
+        "Remove the frame.",
+        "If no file shows up in twenty seconds, go on to the next document and try this one once more at the end: a portal sometimes answers that a document is not available for a moment.",
+        "Do the rows of a page one after another in one script, never side by side."
+      ]
+    },
+    {
+      "id": "new_tab",
+      "name": "The PDF tab itself",
+      "when": "The click opens the PDF in a new browser tab on the portal's own site, and the page that opened it can't read where it went. Seen on insurer portals whose list has a Download link for ticked rows.",
+      "steps": [
+        "Click the control with a real click and switch to the tab it opened.",
+        "Inside that tab, fetch the tab's own address and read the bytes.",
+        "Close the tab."
+      ]
+    },
+    {
+      "id": "browser_download",
+      "name": "The browser's own download",
+      "fallback": true,
+      "when": "Nothing above returned a PDF.",
+      "steps": [
+        "Use the control the way the recipe describes and let the browser download the file into the workspace's 'Docs to file' folder.",
+        "If the browser shows a Save box for every file, ask the parent once to press Save each time, or to turn off 'Ask where to save each file before downloading' in the browser's download settings. That setting is theirs to change."
+      ]
+    }
+  ],
+  "handoff": {
+    "note": "Getting a fetched document from the page onto the disk. The bytes never go through the assistant.",
+    "steps": [
+      "Take the document's hand-off name from the list of approved downloads. Use that name exactly.",
+      "In the page, wrap the fetched bytes as a PDF file and download it under the hand-off name (a link with a download name, clicked in the page).",
+      "Then ask the local tool to pick up the files. It looks in 'Docs to file' and in the browser's download folder, checks each is a PDF, and records it."
+    ],
+    "if_save_box": "If the browser shows a Save box, the parent saves into the workspace's 'Docs to file' folder without changing the name. To stop the box for good, they can turn off 'Ask where to save each file before downloading' in the browser's download settings. That setting is theirs to change."
+  }
+}

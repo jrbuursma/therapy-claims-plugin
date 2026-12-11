@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "note": "Checklists the local skill interprets under its own operating contract. Nothing here can relax an approval or safety rule.",
+  "flows": {
+    "F1": { "name": "First session: collect and review", "steps": ["access", "explain_and_consent", "choose_workspace", "sign_in_and_read_details", "collect_records_and_plan_booklet", "review_what_was_found", "show_dashboard"] },
+    "F2": { "name": "Collect documents", "steps": ["check_entitlement", "resume_from_checkpoint", "per_portal_list_new", "approve_download_batch", "download", "checkpoint"] },
+    "F3": { "name": "File documents", "steps": ["read", "classify", "resolve_provider_patient_period", "build_name", "duplicate_check", "move_no_overwrite", "log"] },
+    "F4": { "name": "Extract and validate", "steps": ["extract_by_schema", "arithmetic_checks", "reextract_once_on_failure", "needs_your_eyes_on_second_failure", "upsert"] },
+    "F5": { "name": "File out-of-network claims", "steps": ["candidates", "preflight", "duplicate_guard", "batch_plan", "approve_batch", "fill_form_with_readback", "compare_summary", "submit", "capture_confirmation", "record_submission"] },
+    "F6": { "name": "Monitor and classify", "steps": ["match_eobs_and_letters", "apply_decision_table", "accumulator_checks", "advance_cases", "set_deadlines"] },
+    "F7": { "name": "Checks", "steps": ["derive_expected_checks", "status_by_age", "ask_parent_to_confirm", "call_case_on_follow_up", "suggest_direct_deposit"] },
+    "F8": { "name": "Actions", "steps": ["build_draft_from_template", "collect_evidence", "approve_batch", "send_by_recipe_channel", "record"] },
+    "F9": { "name": "Requests to the parent", "steps": ["order_by_deadline_then_dollars", "what_why_where_amount"] },
+    "F10": { "name": "Run cadence", "steps": ["weekly_run_read_and_draft_only", "optional_daily_inbox_scan"] }
+  }
+}

@@ -1,0 +1,47 @@
+# Recipe for the fictional Acme Health portal mock used by the fixture family.
+id: acme-health-member-portal
+version: 1
+verified: false
+match: { url_pattern: "https://member.acmehealth.example/*" }
+signed_in_marker: { text_any: ["Sign out", "My claims"] }
+sign_in_marker: { url_contains: "/login" }
+documents:
+  - doc_type: EOB
+    label_patterns: ["Explanation of Benefits"]
+    navigate: ["Message center", "EOBs"]
+    list_item: { identifier_regex: "Claim (AC\\d{2}-\\d{4})", date_column: "Notice date" }
+    download: { action: "click", target: "View PDF" }
+  - doc_type: Letter
+    label_patterns: ["Request for records", "Appeal decision", "Letter"]
+    navigate: ["Message center", "Letters"]
+    list_item: { identifier_regex: "Claim (AC\\d{2}-\\d{4})", date_column: "Date" }
+    download: { action: "click", target: "View PDF" }
+claims_list:
+  navigate: ["My claims", "Submitted by me"]
+  columns: { claim_number: "Claim #", confirmation_number: "Confirmation", received_date: "Received", provider_name: "Provider", patient_name: "Patient", status: "Status" }
+  note: "Dates and statuses only. Never read amounts from this list."
+accumulators:
+  navigate: ["Benefits", "Deductible and out-of-pocket"]
+provider_directory:
+  navigate: ["Find care"]
+  filters: ["specialty", "pediatric", "ZIP"]
+claim_form:
+  navigate: ["My claims", "Submit a claim"]
+  fields:
+    - { name: patient, kind: select, label: "Patient" }
+    - { name: provider_name, kind: text, label: "Provider or facility name", gotcha: "Rejects digits. Use the insurer-accepted facility name when the practice name is refused." }
+    - { name: provider_npi, kind: text, label: "Provider NPI" }
+    - { name: provider_tin, kind: text, label: "Tax ID" }
+    - { name: diagnosis_code, kind: text, label: "Diagnosis code" }
+    - { name: service_date, kind: date, label: "Date of service", per_service: true, format: "MM/DD/YYYY", dismiss_picker: "Escape", gotcha: "Typing a date opens a picker: press Escape, never Apply." }
+    - { name: procedure_code, kind: text, label: "Procedure code", per_service: true }
+    - { name: units, kind: text, label: "Units", per_service: true }
+    - { name: charge, kind: text, label: "Charge", per_service: true, format: "0.00", clear_first: true, gotcha: "Masked field: clear it before typing." }
+    - { name: add_service, kind: button, label: "Add service", per_service: true, gotcha: "Click after each service row." }
+    - { name: attachment, kind: file, label: "Attach documents" }
+    - { name: continue, kind: button, label: "Review claim" }
+  review: { marker_text: "Review your claim" }
+  submit: { target: "Submit claim" }
+  confirmation: { marker_text: "Confirmation number", identifier_regex: "W-\\d+" }
+gotchas:
+  - "The session expires after 15 minutes without activity. A partial form is lost: start that claim again after the parent signs in."

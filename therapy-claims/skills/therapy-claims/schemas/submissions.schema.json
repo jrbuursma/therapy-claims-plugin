@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "source": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "channel": {
+      "type": "string",
+      "enum": [
+        "portal",
+        "fax",
+        "mail"
+      ]
+    },
+    "insurer": {
+      "type": "string"
+    },
+    "confirmation_number": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "session_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "attached_document_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "packet_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "approved_by": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "corrected_claim_reason": {
+      "type": "string"
+    },
+    "result": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "confirmed",
+        "unknown",
+        "failed",
+        "imported"
+      ]
+    },
+    "planned": {
+      "type": "object",
+      "properties": {
+        "provider_id": {
+          "type": "string"
+        },
+        "period": {
+          "type": "string"
+        },
+        "form": {
+          "type": "object",
+          "properties": {
+            "patient": {
+              "type": "string"
+            },
+            "patient_dob": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "provider_name": {
+              "type": "string"
+            },
+            "rendering_provider": {
+              "type": "string"
+            },
+            "provider_npi": {
+              "type": "string"
+            },
+            "provider_tin": {
+              "type": "string"
+            },
+            "diagnosis_codes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "lines": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "session_id": {
+                    "type": "string"
+                  },
+                  "service_date": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "cpt": {
+                    "type": "string"
+                  },
+                  "units": {
+                    "type": "number"
+                  },
+                  "charge": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "session_id",
+                  "service_date",
+                  "cpt",
+                  "units",
+                  "charge"
+                ]
+              }
+            },
+            "total": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "patient",
+            "patient_dob",
+            "provider_name",
+            "rendering_provider",
+            "provider_npi",
+            "provider_tin",
+            "diagnosis_codes",
+            "lines",
+            "total"
+          ]
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "document_id": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "document_id",
+              "path",
+              "sha256"
+            ]
+          }
+        }
+      },
+      "required": [
+        "provider_id",
+        "period",
+        "form",
+        "attachments"
+      ]
+    },
+    "confirmation_path": {
+      "default": null,
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "note": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "created_at",
+    "updated_at",
+    "source",
+    "date",
+    "channel",
+    "insurer",
+    "confirmation_number",
+    "session_ids",
+    "attached_document_ids",
+    "packet_path",
+    "approved_by",
+    "result"
+  ]
+}

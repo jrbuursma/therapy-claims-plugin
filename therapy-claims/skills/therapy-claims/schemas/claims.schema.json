@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "source": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "claim_number": {
+      "type": "string"
+    },
+    "patient_id": {
+      "type": "string"
+    },
+    "provider_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "provider_name_as_insurer": {
+      "type": "string"
+    },
+    "submission_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "received_date": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "service_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+          },
+          "billed": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "service_date",
+          "billed",
+          "session_id"
+        ]
+      }
+    },
+    "portal_status": {
+      "default": "unknown",
+      "type": "string",
+      "enum": [
+        "processing",
+        "held",
+        "finalized",
+        "unknown"
+      ]
+    },
+    "network_level": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "in",
+            "oon"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "created_at",
+    "updated_at",
+    "source",
+    "claim_number",
+    "patient_id",
+    "provider_id",
+    "provider_name_as_insurer",
+    "submission_ids",
+    "received_date",
+    "lines",
+    "network_level"
+  ]
+}

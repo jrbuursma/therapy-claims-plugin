@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "updated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+    },
+    "source": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "portal_id": {
+      "type": "string"
+    },
+    "claim_form": {
+      "type": "object",
+      "properties": {
+        "navigate": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "select",
+                  "date",
+                  "file",
+                  "button",
+                  "choice"
+                ]
+              },
+              "ask": {
+                "default": false,
+                "type": "boolean"
+              },
+              "step": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "per_service": {
+                "default": false,
+                "type": "boolean"
+              },
+              "format": {
+                "type": "string"
+              },
+              "clear_first": {
+                "default": false,
+                "type": "boolean"
+              },
+              "dismiss_picker": {
+                "type": "string"
+              },
+              "gotcha": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "kind"
+            ]
+          }
+        },
+        "review": {
+          "type": "object",
+          "properties": {
+            "marker_text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "marker_text"
+          ]
+        },
+        "submit": {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target"
+          ]
+        },
+        "confirmation": {
+          "type": "object",
+          "properties": {
+            "marker_text": {
+              "type": "string"
+            },
+            "identifier_regex": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "marker_text",
+            "identifier_regex"
+          ]
+        }
+      },
+      "required": [
+        "navigate",
+        "fields",
+        "review",
+        "submit",
+        "confirmation"
+      ]
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "in_use",
+        "superseded"
+      ]
+    },
+    "clean_filings": {
+      "default": 0,
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "proposal": {
+      "default": null,
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "digest": {
+              "type": "string"
+            },
+            "approved_by": {
+              "type": "string"
+            },
+            "sent_at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}T"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ack": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "digest",
+            "approved_by",
+            "sent_at",
+            "ack"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "created_at",
+    "updated_at",
+    "source",
+    "portal_id",
+    "claim_form",
+    "status"
+  ]
+}
