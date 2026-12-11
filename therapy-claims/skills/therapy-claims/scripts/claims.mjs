@@ -61964,7 +61964,21 @@ import { mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "node:f
 import { join as join4 } from "node:path";
 
 // src/reconcile/facts.ts
+function directBilledProviders(store) {
+  const eobs = new Map(store.list("eobs").filter((e2) => e2.is_current).map((e2) => [e2.claim_number, e2]));
+  const seen = /* @__PURE__ */ new Map();
+  for (const claim3 of store.list("claims")) {
+    const eob2 = eobs.get(claim3.claim_number);
+    if (!claim3.provider_id || !eob2) continue;
+    const tally = seen.get(claim3.provider_id) ?? { direct: 0, all: 0 };
+    tally.all += 1;
+    if (eob2.payee === "provider" && eob2.network_level === "in") tally.direct += 1;
+    seen.set(claim3.provider_id, tally);
+  }
+  return new Set([...seen].filter(([, t2]) => t2.direct >= 2 && t2.direct * 4 >= t2.all * 3).map(([id]) => id));
+}
 function sessionFacts(store) {
+  const direct = directBilledProviders(store);
   const eobs = store.list("eobs").filter((e2) => e2.is_current);
   const claims = store.list("claims");
   const checks = store.list("checks");
@@ -61990,6 +62004,8 @@ function sessionFacts(store) {
       line,
       outcome: primary?.outcome ?? "none",
       plan_paid: planPaid,
+      issued: primary?.eob?.payee === "member" ? planPaid : 0,
+      direct_billed: direct.has(session2.provider_id) && session2.status === "not_claimable" && session2.refs.submission_ids.length === 0 && session2.refs.superbill_lines.length === 0,
       received: check3 && (check3.status === "received" || check3.status === "assumed") ? planPaid : 0,
       duplicate_paid: candidates.slice(1).reduce((t2, c2) => t2 + (c2.line?.plan_paid ?? 0), 0),
       gap_at_issue: processedOon ? line.not_allowed + line.deductible + line.coinsurance : 0,
@@ -85730,14 +85746,19 @@ function syncCasesAndRequests(store, content, result, asOf) {
       breaks: [b2]
     });
   }
-  for (const line of result.unmatched_claim_lines) {
+  const unmatched = /* @__PURE__ */ new Map();
+  for (const line of result.unmatched_claim_lines) unmatched.set(line.claim_number, [...unmatched.get(line.claim_number) ?? [], line]);
+  for (const [claimNumber, lines] of unmatched) {
+    const dates2 = lines.map((l2) => l2.service_date).sort();
+    const claim3 = store.get("claims", `clm_${claimNumber}`);
+    const who = (claim3?.provider_id ? store.get("providers", claim3.provider_id)?.display_name : null) ?? claim3?.provider_name_as_insurer ?? null;
     ask({
-      id: `req_unmatched_${line.claim_number}_${line.service_date}`,
+      id: lines.length === 1 ? `req_unmatched_${claimNumber}_${dates2[0]}` : `req_unmatched_${claimNumber}`,
       kind: "needs_your_eyes",
-      what: `Claim ${line.claim_number} includes a ${shortDate(line.service_date)} service that I can't match to any session on file.`,
+      what: lines.length === 1 ? `Claim ${claimNumber}${who ? ` (${who})` : ""} includes a ${shortDate(dates2[0])} service that I can't match to any session on file.` : `Claim ${claimNumber}${who ? ` (${who})` : ""} includes ${lines.length} services, ${shortDate(dates2[0])} to ${shortDate(dates2.at(-1))}, that I can't match to any session on file.`,
       why: "Either an invoice or superbill is missing, or the insurer has the wrong date or provider.",
-      where: `Drop the invoice or superbill for that date in "Docs to file".`,
-      amount_at_stake: line.billed ?? 0,
+      where: lines.length === 1 ? `Drop the invoice or superbill for that date in "Docs to file".` : `Drop the invoices or superbills for those dates in "Docs to file".`,
+      amount_at_stake: lines.reduce((t2, l2) => t2 + (l2.billed ?? 0), 0),
       breaks: []
     });
   }
@@ -85960,7 +85981,7 @@ function buildClaims(store, work, result) {
         mismatch = Boolean(match);
       }
       if (match) used.add(match.id);
-      else result.unmatched_claim_lines.push({ claim_number: number4, service_date: line.service_date, billed: line.billed });
+      else if (eob2?.payee !== "provider") result.unmatched_claim_lines.push({ claim_number: number4, service_date: line.service_date, billed: line.billed });
       return { id: lineId, service_date: line.service_date, billed: line.billed, session_id: match?.id ?? null, mismatch, match };
     });
     const claim3 = store.upsert("claims", {
@@ -86066,6 +86087,7 @@ function deriveStatuses(store, content, work, asOf, result) {
   const providers = new Map(store.list("providers").map((p) => [p.id, p]));
   const cases = store.list("cases");
   const superbillPeriods = filedDocs(store, ["Superbill"]);
+  const direct = directBilledProviders(store);
   for (const w2 of work) {
     const existing2 = store.get("sessions", w2.id);
     const provider2 = providers.get(w2.provider_id);
@@ -86080,6 +86102,8 @@ function deriveStatuses(store, content, work, asOf, result) {
     if (existing2?.status_override) {
       status = existing2.status_override.status;
     } else if (!CLAIMABLE.has(w2.kind)) {
+      status = "not_claimable";
+    } else if (direct.has(w2.provider_id) && w2.submission_ids.length === 0 && w2.superbills.length === 0) {
       status = "not_claimable";
     } else {
       const outcomes = outcomesFor(store, content, w2).sort((a2, b2) => RANK[a2.state] - RANK[b2.state]);
@@ -86513,20 +86537,21 @@ var SEGMENT_LABEL = {
   waiting: "Waiting on the insurer",
   appeal: "Denied, in dispute",
   not_filed: "Not filed yet",
+  direct_billed: "Billed by the provider",
   not_covered: "Not reimbursed"
 };
 function splitSegments(facts) {
-  const seg = { reimbursed: 0, waiting: 0, appeal: 0, not_filed: 0, not_covered: 0 };
+  const seg = { reimbursed: 0, waiting: 0, appeal: 0, not_filed: 0, direct_billed: 0, not_covered: 0 };
   for (const f2 of facts) {
     const charge = f2.session.charge;
     const status = f2.session.status;
-    if (WAITING.includes(status)) seg.waiting += charge;
+    if (f2.direct_billed) seg.direct_billed += charge;
+    else if (WAITING.includes(status)) seg.waiting += charge;
     else if (NOT_FILED.includes(status)) seg.not_filed += charge;
     else if (status === "denied") seg.appeal += charge;
     else if (f2.outcome === "paid" || f2.outcome === "deductible") {
-      seg.reimbursed += f2.received;
-      seg.waiting += f2.plan_paid - f2.received;
-      seg.not_covered += charge - f2.plan_paid;
+      seg.reimbursed += f2.issued;
+      seg.not_covered += charge - f2.issued;
     } else seg.not_covered += charge;
   }
   return seg;
@@ -86550,13 +86575,15 @@ function yearView(store, content, reconciliation, year, asOf, label) {
   const cases = store.list("cases");
   const status = (f2) => f2.session.status;
   const seg = splitSegments(facts);
+  const unconfirmed = sum(facts.filter((f2) => !f2.direct_billed && (f2.outcome === "paid" || f2.outcome === "deductible") && !WAITING.includes(f2.session.status) && !NOT_FILED.includes(f2.session.status) && f2.session.status !== "denied").map((f2) => f2.issued - Math.min(f2.issued, f2.received)));
   const paid = sum(facts.map((f2) => f2.session.charge));
   const gapOpen = sum(gapSummary(store, content, year).map((g2) => g2.not_requested + g2.requested));
   const segments = [
-    { key: "reimbursed", label: SEGMENT_LABEL.reimbursed, amount: seg.reimbursed, note: "Money back in hand." },
-    { key: "waiting", label: SEGMENT_LABEL.waiting, amount: seg.waiting, note: "Filed and not decided yet, or paid with the check still on its way." },
+    { key: "reimbursed", label: SEGMENT_LABEL.reimbursed, amount: seg.reimbursed, note: unconfirmed > 0 ? `Paid to you by the insurer. ${dollars(unconfirmed)} of it is in checks you haven't confirmed arrived.` : "Paid to you by the insurer." },
+    { key: "waiting", label: SEGMENT_LABEL.waiting, amount: seg.waiting, note: "Filed and not decided yet." },
     { key: "appeal", label: SEGMENT_LABEL.appeal, amount: seg.appeal, note: "Denied claims that are being appealed or can still be." },
     { key: "not_filed", label: SEGMENT_LABEL.not_filed, amount: seg.not_filed, note: "Sessions you paid for that haven't been claimed." },
+    { key: "direct_billed", label: SEGMENT_LABEL.direct_billed, amount: seg.direct_billed, note: "What a provider who bills the insurer directly charged you. There is nothing for you to file on these." },
     {
       key: "not_covered",
       label: "Not reimbursed",
@@ -86565,9 +86592,9 @@ function yearView(store, content, reconciliation, year, asOf, label) {
     }
   ];
   const claimable = facts.filter((f2) => f2.session.status !== "not_claimable");
-  const final = claimable.filter((f2) => TERMINAL_STATUSES.includes(f2.session.status));
+  const final = claimable.filter((f2) => TERMINAL_STATUSES.includes(f2.session.status) || f2.session.status === "paid_awaiting_check" || f2.session.status === "reimbursed");
   const finalPaid = sum(final.map((f2) => f2.session.charge));
-  const finalBack = sum(final.map((f2) => f2.received));
+  const finalBack = sum(final.map((f2) => f2.issued));
   const checkYear = (paymentIds) => paymentIds.some((id) => facts.some((f2) => f2.session.refs.payment_ids.includes(id)));
   const checks = store.list("checks").filter((c2) => checkYear(c2.payment_ids)).sort((a2, b2) => b2.payment_date.localeCompare(a2.payment_date));
   const followUpDays = store.singleton("config")?.follow_up_days ?? 14;
@@ -86582,8 +86609,8 @@ function yearView(store, content, reconciliation, year, asOf, label) {
       name: p.display_name,
       discipline: p.discipline,
       paid: sum(mine.map((f2) => f2.session.charge)),
-      reimbursed: sum(mine.map((f2) => f2.received)),
-      in_play: sum(mine.filter((f2) => [...WAITING, ...NOT_FILED, "denied"].includes(status(f2))).map((f2) => f2.session.charge)) + sum(mine.map((f2) => f2.plan_paid - f2.received)),
+      reimbursed: sum(mine.filter((f2) => !f2.direct_billed).map((f2) => f2.issued)),
+      in_play: sum(mine.filter((f2) => [...WAITING, ...NOT_FILED, "denied"].includes(status(f2))).map((f2) => f2.session.charge)),
       sessions: mine.length,
       segments: Object.entries(splitSegments(mine)).map(([key, amount]) => ({ key, label: SEGMENT_LABEL[key], amount }))
     });
@@ -86702,6 +86729,7 @@ function yearView(store, content, reconciliation, year, asOf, label) {
     net_cost: {
       paid_to_providers: paid,
       reimbursed: seg.reimbursed,
+      unconfirmed,
       in_play: seg.waiting + seg.appeal + seg.not_filed,
       net_so_far: paid - seg.reimbursed,
       segments,
@@ -86713,10 +86741,10 @@ function yearView(store, content, reconciliation, year, asOf, label) {
       final_reimbursed: finalBack,
       final_sessions: final.length,
       claimable_sessions: claimable.length,
-      note: final.length === 0 ? "No claims are final yet, so there's no rate to show." : final.length < claimable.length / 2 ? `Based on only ${final.length} of ${claimable.length} sessions. The rest are still open, so this will move.` : `Based on ${final.length} of ${claimable.length} sessions that are final.`
+      note: final.length === 0 ? "No claims are final yet, so there's no rate to show." : final.length < claimable.length / 2 ? `Based on only ${final.length} of ${claimable.length} sessions. The rest are still open, so this will move.` : `Based on ${final.length} of ${claimable.length} sessions the insurer has decided.`
     },
     kpis: {
-      waiting_on_insurer: { amount: seg.waiting, sessions: facts.filter((f2) => WAITING.includes(status(f2)) || f2.plan_paid - f2.received > 0).length },
+      waiting_on_insurer: { amount: seg.waiting, sessions: facts.filter((f2) => WAITING.includes(status(f2))).length },
       open_cases: { amount: sum(openCases.map((c2) => c2.amount_at_issue)), count: openCases.length },
       not_filed: { amount: seg.not_filed, sessions: facts.filter((f2) => NOT_FILED.includes(status(f2))).length },
       sessions: facts.length,
