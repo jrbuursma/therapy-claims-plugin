@@ -61981,12 +61981,16 @@ function billedDirectlyOn(since, providerId, serviceDate) {
   const first = since.get(`${providerId}|${serviceDate.slice(0, 4)}`);
   return first !== void 0 && serviceDate >= first;
 }
+function otherCharges(store) {
+  return store.list("sessions").filter((s2) => s2.kind === "other_charge").map((session2) => ({ session: session2, decision: !session2.status_override ? "undecided" : session2.status_override.status === "excluded" ? "left_out" : "counted" }));
+}
 function sessionFacts(store) {
   const since = directBillingSince(store);
   const eobs = store.list("eobs").filter((e2) => e2.is_current);
   const claims = store.list("claims");
   const checks = store.list("checks");
-  return store.list("sessions").map((session2) => {
+  const counted = store.list("sessions").filter((s2) => s2.kind !== "other_charge" || s2.status_override && s2.status_override.status !== "excluded");
+  return counted.map((session2) => {
     const mine = claims.filter((c2) => c2.lines.some((l2) => l2.session_id === session2.id));
     const candidates = mine.map((claim3) => {
       const eob2 = eobs.find((e2) => e2.claim_number === claim3.claim_number) ?? null;
@@ -83077,7 +83081,7 @@ var document2 = external_exports.object({
   status: external_exports.enum(["inbox", "filed", "duplicate"]),
   duplicate_of: external_exports.string().optional()
 });
-var SESSION_KINDS = ["session", "eval", "no_show", "late_cancel", "camp_day", "admin_fee"];
+var SESSION_KINDS = ["session", "eval", "no_show", "late_cancel", "camp_day", "admin_fee", "other_charge"];
 var SESSION_STATUSES = [
   // open
   "charged",
@@ -85750,6 +85754,20 @@ function syncCasesAndRequests(store, content, result, asOf) {
       breaks: [b2]
     });
   }
+  const aside = /* @__PURE__ */ new Map();
+  for (const s2 of store.list("sessions").filter((x2) => x2.kind === "other_charge" && !x2.status_override)) aside.set(s2.provider_id, [...aside.get(s2.provider_id) ?? [], s2]);
+  for (const [providerId, charges] of aside) {
+    const amounts = charges.map((c2) => dollars(c2.charge));
+    ask({
+      id: `req_other_charges_${slug3(providerId)}`,
+      kind: "needs_your_eyes",
+      what: `${name(providerId)} charged you ${charges.length === 1 ? `${amounts[0]} on ${shortDate(charges[0].service_date)}` : `${charges.length} amounts (${uniq(amounts).slice(0, 4).join(", ")}${uniq(amounts).length > 4 ? ", ..." : ""})`} that ${charges.length === 1 ? "isn't" : "aren't"} clearly for a therapy visit.`,
+      why: "I've left these out of every total. A deposit, tuition or a school or program fee usually doesn't belong with therapy claims.",
+      where: "Tell me to leave them out for good, or to count them as money you paid for therapy.",
+      amount_at_stake: charges.reduce((t2, c2) => t2 + c2.charge, 0),
+      breaks: []
+    });
+  }
   const unmatched = /* @__PURE__ */ new Map();
   for (const line of result.unmatched_claim_lines) unmatched.set(line.claim_number, [...unmatched.get(line.claim_number) ?? [], line]);
   for (const [claimNumber, lines] of unmatched) {
@@ -85788,7 +85806,7 @@ function syncCasesAndRequests(store, content, result, asOf) {
     store.upsert("requests_to_parent", { ...r2, status: existing2 && existing2.status !== "open" ? existing2.status : "open" });
   }
   for (const existing2 of store.list("requests_to_parent")) {
-    const derived2 = /^req_(b\d\d|case|unmatched)_/.test(existing2.id);
+    const derived2 = /^req_(b\d\d|case|unmatched|other_charges)_/.test(existing2.id);
     if (derived2 && !wanted.has(existing2.id) && existing2.status === "open") {
       store.removeDerived("requests_to_parent", existing2.id, "The break it came from is resolved.");
     }
@@ -86532,6 +86550,15 @@ var BREAK_CODES = {
 };
 
 // src/views/dashboardData.ts
+var STAGE_LABEL = {
+  not_submitted: "Not submitted yet",
+  partly_submitted: "Partly submitted",
+  with_insurer: "With the insurer",
+  denied: "Denied",
+  decided: "Decided",
+  in_network_share: "In network, your share",
+  not_claimable: "Can't be claimed"
+};
 var WAITING = ["submitted", "processing", "held_for_records"];
 var NOT_FILED = ["charged", "paid_awaiting_superbill", "ready_to_file", "superbill_needs_fix"];
 var CHECK_LABEL = { follow_up: "Follow up", in_mail: "In the mail", received: "Received", assumed: "Assumed received" };
@@ -86570,6 +86597,67 @@ function providerLabel(store, claimNumbers) {
     })
   );
   return names2.join(", ");
+}
+function monthRows(store, facts) {
+  const providers = new Map(store.list("providers").map((p) => [p.id, p]));
+  const todo = orderedRequests(store);
+  const groups = /* @__PURE__ */ new Map();
+  for (const f2 of facts) {
+    const key = `${f2.session.service_date.slice(0, 7)}|${f2.session.provider_id}`;
+    groups.set(key, [...groups.get(key) ?? [], f2]);
+  }
+  const rows = [];
+  for (const [key, mine] of groups) {
+    const [month, providerId] = key.split("|");
+    const provider2 = providers.get(providerId);
+    const direct = mine.filter((f2) => f2.direct_billed);
+    const own2 = mine.filter((f2) => !f2.direct_billed);
+    const claimable = own2.filter((f2) => f2.session.status !== "not_claimable");
+    const notFiled = claimable.filter((f2) => NOT_FILED.includes(f2.session.status));
+    const waiting = claimable.filter((f2) => WAITING.includes(f2.session.status));
+    const denied = claimable.filter((f2) => f2.session.status === "denied");
+    const decided = mine.filter((f2) => f2.line !== null);
+    let stage;
+    if (own2.length === 0) stage = "in_network_share";
+    else if (claimable.length === 0) stage = "not_claimable";
+    else if (notFiled.length === claimable.length) stage = "not_submitted";
+    else if (notFiled.length > 0) stage = "partly_submitted";
+    else if (waiting.length > 0) stage = "with_insurer";
+    else if (denied.length > 0) stage = "denied";
+    else stage = "decided";
+    const label = stage === "partly_submitted" ? `${claimable.length - notFiled.length} of ${claimable.length} submitted` : stage === "decided" && mine.some((f2) => f2.issued > f2.received) ? "Paid, check to confirm" : stage === "decided" && sum(mine.map((f2) => f2.issued)) > 0 ? "Paid" : stage === "decided" ? "Decided, nothing paid" : STAGE_LABEL[stage];
+    const responsibility = sum(direct.filter((f2) => f2.line).map((f2) => f2.line.deductible + f2.line.coinsurance + f2.line.not_covered));
+    const directCharged = sum(direct.filter((f2) => f2.line).map((f2) => f2.session.charge));
+    const sessionIds = new Set(mine.map((f2) => f2.session.id));
+    const open2 = todo.filter((r2) => (r2.linked.session_ids ?? []).some((id) => sessionIds.has(id)));
+    const when = (/* @__PURE__ */ new Date(`${month}-01T00:00:00Z`)).toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+    rows.push({
+      key,
+      month,
+      month_label: when,
+      provider_id: providerId,
+      provider: provider2?.display_name ?? providerId,
+      discipline: provider2?.discipline ?? "",
+      sessions: mine.length,
+      charged: sum(mine.map((f2) => f2.session.charge)),
+      route: direct.length === 0 ? "oon" : own2.length === 0 ? "in" : "mixed",
+      stage,
+      stage_label: label,
+      seen_by_insurer: mine.filter((f2) => f2.claim !== null).length,
+      allowed: decided.length > 0 ? sum(decided.map((f2) => f2.line.allowed)) : null,
+      to_deductible: sum(decided.map((f2) => f2.line.deductible)),
+      coinsurance: sum(decided.map((f2) => f2.line.coinsurance)),
+      paid_to_you: sum(mine.map((f2) => f2.issued)),
+      paid_to_provider: sum(mine.map((f2) => f2.plan_paid - f2.issued)),
+      gap: sum(own2.map((f2) => f2.gap_at_issue)),
+      denied: sum(own2.map((f2) => f2.denied)),
+      in_network_check: direct.some((f2) => f2.line) ? { your_responsibility: responsibility, charged: directCharged, matches: responsibility === directCharged } : null,
+      next_step: open2[0]?.what ?? null,
+      open_items: open2.length,
+      claim_numbers: uniq(mine.flatMap((f2) => f2.all_claims.map((c2) => c2.claim_number))).sort()
+    });
+  }
+  return rows.sort((a2, b2) => b2.month.localeCompare(a2.month) || a2.provider.localeCompare(b2.provider));
 }
 function yearView(store, content, reconciliation, year, asOf, label) {
   const inYear = (date6) => year === null || Number(date6.slice(0, 4)) === year;
@@ -86783,6 +86871,8 @@ function yearView(store, content, reconciliation, year, asOf, label) {
       assumed: checks.filter((c2) => c2.status === "assumed").map((c2) => ({ issued: c2.payment_date, amount: c2.expected_amount, covers: covers(c2.payment_ids) }))
     },
     gap: gapSummary(store, content, year),
+    months: monthRows(store, facts),
+    set_aside: otherCharges(store).filter((o2) => o2.decision !== "counted" && inYear(o2.session.service_date)).map((o2) => ({ provider: providers.find((p) => p.id === o2.session.provider_id)?.display_name ?? o2.session.provider_id, date: o2.session.service_date, amount: o2.session.charge, decision: o2.decision })).sort((a2, b2) => a2.date.localeCompare(b2.date)),
     providers: providerRows.sort((a2, b2) => b2.paid - a2.paid),
     paperwork,
     claims: claimRows,
@@ -86934,6 +87024,7 @@ claims provider <root> <provider.json>
 claims portal <root> <portal.json>
 claims import-case <root> <case.json>   (claims import-case --example prints the shape)
 claims prior-submission <root> --provider <id> --period YYYYMM --date YYYY-MM-DD [--confirmation N]
+claims other-charges <root> [--provider <id>] [--decision leave-out|count] [--set-aside <session id>[,<session id>]]
 claims cases <root>
 claims case <root> <case id> [--as-of YYYY-MM-DD]
 claims case-evidence <root> <case id> --date YYYY-MM-DD --description "..." [--file "Insurer/Evidence/..."]
@@ -87173,6 +87264,41 @@ async function main() {
       }
       const store = openStore(positional[0]);
       out(importCase(store, JSON.parse(readFileSync14(resolve(positional[1] ?? ""), "utf8"))).id);
+      break;
+    }
+    case "other-charges": {
+      const store = openStore(positional[0]);
+      if (flags["set-aside"]) {
+        const ids = flags["set-aside"].split(",").map((x2) => x2.trim()).filter(Boolean);
+        let changed = 0;
+        for (const id of ids) {
+          const session2 = store.must("sessions", id);
+          if (session2.refs.superbill_lines.length > 0) throw new Error(`${id} is on a superbill, so it is a visit. It can't be set aside.`);
+          for (const ref of session2.refs.invoice_lines) {
+            const [docId, n2] = ref.split("#");
+            const doc = structuredClone(store.must("documents", docId));
+            const extracted = doc.extracted;
+            const line = extracted?.lines?.[Number(n2) - 1];
+            if (!line) continue;
+            line.kind = "other_charge";
+            store.upsert("documents", doc);
+            changed += 1;
+          }
+        }
+        store.appendEvent({ actor: "agent", type: "correction", data: { kind: "other-charges", set_aside: ids } });
+        out({ set_aside: changed, say: "Run reconcile. The parent is then asked what to do with them." });
+        break;
+      }
+      const decision = flags.decision;
+      const waiting = store.list("sessions").filter((s2) => s2.kind === "other_charge" && (!flags.provider || s2.provider_id === flags.provider) && (decision ? !s2.status_override : true));
+      if (!decision) {
+        out(waiting.map((s2) => ({ provider_id: s2.provider_id, date: s2.service_date, amount: dollars(s2.charge), decision: !s2.status_override ? "undecided" : s2.status_override.status === "excluded" ? "left out" : "counted" })));
+        break;
+      }
+      if (decision !== "leave-out" && decision !== "count") throw new Error("Give --decision leave-out or --decision count, as the parent said.");
+      const event2 = store.appendEvent({ actor: "parent", type: "parent_statement", data: { kind: "other-charges", decision, provider_id: flags.provider ?? null } });
+      for (const s2 of waiting) store.upsert("sessions", { ...s2, status_override: { status: decision === "leave-out" ? "excluded" : "not_claimable", reason: decision === "leave-out" ? "Not a therapy charge; left out by the parent." : "Counted by the parent as money paid for therapy; not for a visit, so it can't be claimed.", event_id: event2.id } });
+      out({ decided: waiting.length, decision, say: "Run reconcile and rebuild the dashboard so the totals reflect it." });
       break;
     }
     case "prior-submission": {

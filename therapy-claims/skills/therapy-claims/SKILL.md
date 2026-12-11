@@ -49,10 +49,24 @@ charge the questions are, in order: was it paid, has it been sent to the insurer
 show it, and where does getting the money back stand. Everything on the dashboard and the To do
 list hangs off a charge.
 
-Insurer notices for claims a provider filed and was paid on directly (in network) are not
-charges to the family. They count toward the deductible and out-of-pocket maximum and are never a
-To do item, and they are not expected to match any invoice. A provider can join the network
-partway through a year: the family's bills from before that are still theirs to claim.
+Work month by month, one therapist at a time: that is how the billing happens. In any plan year a
+family can have a mix of in-network and out-of-network therapists, and a therapist can join the
+network partway through the year.
+
+- Out of network: the family pays the therapist and sends the claim in. Track what was sent, what
+  the insurer allowed, what went to the deductible, what was paid back, and the gap where the
+  insurer allowed less than was billed. A gap is worth flagging for an appeal, a review or a
+  network-gap request.
+- In network, with an invoice from the therapist: the charge is the family's share (deductible,
+  coinsurance or copay). Keep tracking it, and check that the charge matches what the insurer's
+  notice says the family owes.
+- In network, with no invoice: the insurer paid the therapist and the family was not charged. These
+  notices only move the deductible and out-of-pocket maximum. They are never a To do item and are
+  not expected to match any invoice.
+
+Bills from before a therapist joined the network are still the family's to claim. Payments from
+the insurer should grow once the deductible is met and again once the out-of-pocket maximum is
+met; say so when a month doesn't follow that.
 
 ## How the pieces fit
 
@@ -104,10 +118,11 @@ says, save it as JSON, and run `claims ingest <root> <file> <json>`.
   date or year from a file name.
 - Mark no-show, late-cancel and admin-fee lines with their `kind`. They are costs that can
   never be claimed.
-- A line is a `session` only when it is a therapy visit on a date. A deposit, tuition, a
-  program or enrolment fee, materials, a late fee or interest is `admin_fee` (a camp or program
-  day with its own date is `camp_day`), even when it is the only line on the invoice. Don't turn
-  a lump sum into a session because the invoice has nothing else on it.
+- A line is a `session` only when it is clearly a therapy visit on a date. A charge that isn't
+  (a deposit, tuition, a school, program or enrolment fee, a lump sum with no visit behind it) is
+  `other_charge`, even when it is the only line on the invoice. Those are set aside from every
+  total and the parent is asked once what to do with them; never decide that for them. A no-show,
+  late-cancel or late fee keeps its own `kind`.
 - The tool runs arithmetic checks. If it answers `needs_your_eyes`, read the document once
   more and try again. If it still fails, leave it: the question is already on the To do list.
 
@@ -169,6 +184,10 @@ Record what the parent says with the tool, never by editing data, then run `clai
 - **"The check came."** `claims check-received <root> --amount 225.00 --received <date>`
   (add `--issued <date>` if they read it off the stub). If it answers `ambiguous`, ask which
   check it was; if `no_match`, say so and ask for the stub's date and amount.
+- **"Leave those school charges out" / "count them."** For charges set aside as not clearly a
+  therapy visit: `claims other-charges <root>` lists them; record the answer with
+  `claims other-charges <root> [--provider <id>] --decision leave-out` (or `count`), then
+  reconcile and rebuild the dashboard. Left out, they appear nowhere but the "Set aside" list.
 - **"I already sent that claim myself."** `claims prior-submission <root> --provider <id>
   --period YYYYMM --date <date> [--confirmation N]`, so it is never filed twice.
 - **"I already have an appeal (or records request, or phone case) going."**
