@@ -1,7 +1,7 @@
 # Layout checked read-only against a live client portal in December 2026 (lists, labels, and
 # where the Download control is). Not yet run end to end by the plugin, so still unverified.
 id: simplepractice-client-portal
-version: 4
+version: 5
 verified: false
 match: { url_pattern: "https://*.clientsecure.me/*" }
 signed_in_marker: { text_any: ["Billing & Payments"] }
@@ -26,6 +26,7 @@ documents:
     list_item: { identifier_regex: "#([A-Za-z0-9-]+)", date_column: "Date", date_format: "MMM DD, YYYY", amount_column: "Charges" }
     download: { action: "open_then_click", target: "^Download$", close: "^close .* dialog$", method: "opened_address" }
   - doc_type: Receipt
+    collect: when_asked
     label_patterns: ["Receipt"]
     navigate: ["Billing & Payments"]
     section: "Receipts"
@@ -33,6 +34,7 @@ documents:
     list_item: { identifier_regex: "#([A-Za-z0-9-]+)", date_column: "Date", date_format: "MMM DD, YYYY" }
     download: { action: "open_then_click", target: "^Download$", close: "^close .* dialog$", method: "opened_address" }
 gotchas:
+  - "Receipts are not collected unless the parent asks. Here a receipt repeats its invoice: the invoice is the charge, usually paid automatically, and the receipt only shows the card transaction. Don't list or open the Receipts section on a normal run."
   - "Sign-in is a link sent by email, or Google. The parent does it; wait for the Billing & Payments tab."
   - "Sign out is inside the profile menu, so it is not a signed-in marker you can see."
   - "The section called Statements holds monthly account statements. They are not superbills; leave them."

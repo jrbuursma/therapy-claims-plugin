@@ -82225,6 +82225,11 @@ var claimForm = external_exports.object({
 });
 var documentSource = external_exports.object({
   doc_type: external_exports.string(),
+  /**
+   * "when_asked": a kind of document that adds nothing to the picture on this portal (a receipt
+   * that only repeats its invoice). It is left alone unless the parent asks for it.
+   */
+  collect: external_exports.enum(["always", "when_asked"]).default("always"),
   /** What a row of this kind is called. Empty when the whole list is one kind (an insurer's EOB tab). */
   label_patterns: external_exports.array(external_exports.string()).default([]),
   /** Names of the controls to click from the portal's first page, in order. They may be links, tabs or buttons. */
@@ -82547,7 +82552,7 @@ function draftFromSurvey(portal2, input2, vocab) {
         unusable.push({ doc_type, reason: "The rows have no number to tell one from another, so I can't be sure I'd never download one twice." });
         continue;
       }
-      documents.push({ doc_type, label_patterns: [...g2.phrases], ...shared, list_item: { identifier_regex: regex, ...columns } });
+      documents.push({ doc_type, collect: "always", label_patterns: [...g2.phrases], ...shared, list_item: { identifier_regex: regex, ...columns } });
       found.push({ doc_type, navigate: list.navigate, count: g2.labels.length, example: g2.labels[0] });
     }
     const whole = groups.size === 0 && list.heading ? classify(list.heading, vocab) : null;
@@ -82555,7 +82560,7 @@ function draftFromSurvey(portal2, input2, vocab) {
       if (!list.identifier_column && !(list.description_column && columns.date_column)) {
         unusable.push({ doc_type: whole.doc_type, reason: "The rows have no number, and no date and description to tell one from another." });
       } else {
-        documents.push({ doc_type: whole.doc_type, label_patterns: [], ...shared, list_item: { identifier_column: list.identifier_column, description_column: list.identifier_column ? void 0 : list.description_column, ...columns } });
+        documents.push({ doc_type: whole.doc_type, collect: "always", label_patterns: [], ...shared, list_item: { identifier_column: list.identifier_column, description_column: list.identifier_column ? void 0 : list.description_column, ...columns } });
         found.push({ doc_type: whole.doc_type, navigate: list.navigate, count: list.row_labels.length, example: list.heading });
       }
     } else for (const label of unnamed) if (!unrecognized.includes(label)) unrecognized.push(label);
@@ -82809,12 +82814,13 @@ function resumePortal(store, portalId, signedInAt) {
   store.patch("portals", portalId, { last_signed_in_at: signedInAt });
   store.checkpoint("collect", "signed_in", { portal_id: portalId, run_id: currentRun(store) });
 }
-function planDownloads(store, recipe3, portalId, listed) {
+function planDownloads(store, recipe3, portalId, listed, opts = {}) {
   const portal2 = store.must("portals", portalId);
   const auditStart = store.singleton("config").audit_start;
   const filed = filedKeys(store, portal2);
   const downloaded = downloadedKeys(store);
   const types = new Set(recipe3.documents.map((d2) => d2.doc_type));
+  const notNeeded = new Set(opts.include_when_asked ? [] : recipe3.documents.filter((d2) => d2.collect === "when_asked").map((d2) => d2.doc_type));
   const unconfirmed = unconfirmedDocTypes(store, recipe3.id);
   const plan = { portal_id: portalId, new_items: [], skipped: [], other_providers: [], left_out: null, summary: "", digest: "" };
   const others = /* @__PURE__ */ new Map();
@@ -82827,6 +82833,7 @@ function planDownloads(store, recipe3, portalId, listed) {
     const key = itemKey(portalId, item);
     const skip = (reason) => plan.skipped.push({ item, reason });
     if (!types.has(item.doc_type)) skip("out_of_scope");
+    else if (notNeeded.has(item.doc_type)) skip("not_needed");
     else if (unconfirmed.has(item.doc_type)) skip("not_confirmed");
     else if (item.patient_name && !resolvePatient(store, item.patient_name)) skip("out_of_scope");
     else if (item.provider_name && !resolveProvider(store, item.provider_name)) {
@@ -87643,7 +87650,7 @@ async function main() {
     case "collect-approve": {
       const store = openStore(positional[0]);
       const portal2 = store.must("portals", positional[1] ?? "");
-      const plan = planDownloads(store, recipeFor(portal2.recipe_id, store), portal2.id, JSON.parse(readFileSync14(resolve(positional[2] ?? ""), "utf8")));
+      const plan = planDownloads(store, recipeFor(portal2.recipe_id, store), portal2.id, JSON.parse(readFileSync14(resolve(positional[2] ?? ""), "utf8")), { include_when_asked: flags["include-optional"] !== void 0 });
       if (command === "collect-plan") out(plan);
       else {
         if (!flags.digest) throw new Error("Give --digest from the plan the parent approved.");

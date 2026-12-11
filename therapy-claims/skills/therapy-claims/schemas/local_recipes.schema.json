@@ -85,6 +85,14 @@
               "doc_type": {
                 "type": "string"
               },
+              "collect": {
+                "default": "always",
+                "type": "string",
+                "enum": [
+                  "always",
+                  "when_asked"
+                ]
+              },
               "label_patterns": {
                 "default": [],
                 "type": "array",
