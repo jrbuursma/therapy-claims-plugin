@@ -83649,7 +83649,9 @@ var invoiceExtraction = external_exports.object({
       kind: lineKind
     })
   ).min(1),
-  total: cents
+  total: cents,
+  /** What the invoice itself says has been paid, when it says. Leave out when it doesn't say. */
+  amount_paid: cents.nullable().optional()
 });
 var receiptExtraction = external_exports.object({
   doc_type: external_exports.literal("Receipt"),
@@ -85428,6 +85430,28 @@ function recordPriorSubmission(store, input2) {
   }, { actor: "parent" });
   return id;
 }
+function recordParentPayment(store, input2) {
+  const sessions = store.list("sessions").filter((s2) => s2.provider_id === input2.provider_id && s2.service_date.slice(0, 7).replace("-", "") === input2.period);
+  if (sessions.length === 0) throw new Error(`No charges on file for ${input2.provider_id} in ${input2.period}`);
+  const event2 = store.appendEvent({ actor: "parent", type: "parent_statement", data: { kind: "paid_provider", ...input2 } });
+  store.upsert(
+    "provider_payments",
+    {
+      id: `pp_said_${input2.provider_id.replace(/^prov_/, "")}_${input2.period}`,
+      source: [`parent_statement:${event2.id}`],
+      provider_id: input2.provider_id,
+      patient_id: sessions[0].patient_id,
+      date: input2.date ?? sessions.map((s2) => s2.service_date).sort().at(-1),
+      amount: sessions.reduce((t2, s2) => t2 + s2.charge, 0),
+      channel: "other",
+      channel_name: "as the parent said",
+      document_id: null,
+      session_ids: sessions.map((s2) => s2.id)
+    },
+    { actor: "parent" }
+  );
+  return { recorded: sessions.length };
+}
 function importCase(store, input2) {
   const event2 = store.appendEvent({ actor: "parent", type: "parent_statement", data: { kind: "case_import", case_id: input2.id } });
   const draft = caseRecord.omit({ created_at: true, updated_at: true }).parse({ session_ids: [], ...input2, source: [`parent_statement:${event2.id}`] });
@@ -85519,9 +85543,9 @@ function syncCasesAndRequests(store, content, result, asOf) {
     ask({
       id: `req_b01_${slug3(b2.provider_id)}_${yearMonth(b2.service_date)}`,
       kind: "needs_your_eyes",
-      what: `How did you pay ${name(b2.provider_id)} for ${dates(g2)}?`,
-      why: `There's a charge of ${dollars(total(g2))} with no receipt. If you paid another way (a booking site, a check, cash), tell me and I'll record it.`,
-      where: `Drop the receipt in "Docs to file", or just tell me how and when you paid.`,
+      what: `${name(b2.provider_id)}'s paperwork shows a balance still owed for ${dates(g2)}.`,
+      why: `The invoice or superbill itself says ${dollars(total(g2))} hasn't been paid in full. An insurer can turn down a claim for a visit that isn't shown as paid.`,
+      where: `If you've paid it, just tell me and I'll record that. No receipt needed.`,
       amount_at_stake: total(g2),
       breaks: g2
     });
@@ -86242,7 +86266,11 @@ function deriveStatuses(store, content, work, asOf, result) {
     const when = shortDate(w2.service_date);
     const who = provider2.display_name;
     const superbill = currentSuperbill(w2);
-    const paidEvidence = w2.provider_payment_ids.length > 0 || w2.superbills.some((s2) => (s2.data.amount_paid ?? 0) >= s2.data.total);
+    const showsBalance = w2.superbills.some((s2) => s2.data.amount_paid != null && s2.data.amount_paid < s2.data.total) || w2.invoices.some((i2) => {
+      const data = i2.doc.extracted;
+      return data.amount_paid != null && data.amount_paid < data.total;
+    });
+    const paidEvidence = w2.provider_payment_ids.length > 0 || !showsBalance;
     if (existing2?.status_override) {
       status = existing2.status_override.status;
     } else if (!CLAIMABLE.has(w2.kind)) {
@@ -86252,11 +86280,11 @@ function deriveStatuses(store, content, work, asOf, result) {
     } else {
       const outcomes = outcomesFor(store, content, w2).sort((a2, b2) => RANK[a2.state] - RANK[b2.state]);
       const primary = outcomes[0];
-      if (!paidEvidence && superbill) {
+      if (!paidEvidence) {
         add("B01", {
           amount: charge,
-          message: `${who} charged ${dollars(charge)} for ${when}, and there's no receipt or other proof it was paid.`,
-          next_action: "Ask the parent how it was paid. A payment through a third party (a booking platform, for example) is possible."
+          message: `${who}'s paperwork for ${when} shows a balance still owed on a charge of ${dollars(charge)}.`,
+          next_action: "Mention it once. If the parent says it was paid, record that; don't ask for a receipt."
         });
       }
       if (primary) {
@@ -86658,7 +86686,7 @@ function gapSummary(store, content, planYear) {
 
 // src/reconcile/types.ts
 var BREAK_CODES = {
-  B01: "Charge with no payment evidence",
+  B01: "Paperwork shows a balance owed",
   B02: "Session with no superbill",
   B03: "Superbill fails pre-flight",
   B04: "Superbill line not submitted",
@@ -87175,6 +87203,7 @@ claims provider <root> <provider.json>
 claims portal <root> <portal.json>
 claims import-case <root> <case.json>   (claims import-case --example prints the shape)
 claims prior-submission <root> --provider <id> --period YYYYMM --date YYYY-MM-DD [--confirmation N]
+claims paid <root> --provider <id> --period YYYYMM [--date YYYY-MM-DD]
 claims surprises <root> [--as-of YYYY-MM-DD]
 claims other-charges <root> [--provider <id>] [--decision leave-out|count] [--set-aside <session id>[,<session id>]]
 claims cases <root>
@@ -87455,6 +87484,12 @@ async function main() {
     }
     case "surprises": {
       out(surprises(openStore(positional[0]), flags["as-of"] ?? today()));
+      break;
+    }
+    case "paid": {
+      const store = openStore(positional[0]);
+      if (!flags.provider || !flags.period) throw new Error("Give --provider and --period YYYYMM.");
+      out({ ...recordParentPayment(store, { provider_id: flags.provider, period: flags.period, date: flags.date ?? null }), say: "Run reconcile." });
       break;
     }
     case "prior-submission": {

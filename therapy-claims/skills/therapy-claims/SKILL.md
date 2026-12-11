@@ -195,6 +195,12 @@ Record what the parent says with the tool, never by editing data, then run `clai
   name on the insurer's side. Reconcile already counts such a claim for the family's own
   therapist when the date and the amount match one of that therapist's visits. If it didn't,
   add the name to the therapist's `also_written_as` with `claims setup-family` and reconcile.
+- **"I paid that."** `claims paid <root> --provider <id> --period YYYYMM [--date <date>]`, then
+  reconcile. Their word is enough: never ask for a receipt, and never tell the parent to go and
+  download receipts to clear an item.
+- **A charge counts as paid.** What a therapist charged is taken as paid unless the invoice or
+  superbill itself shows a balance owed. Receipts are welcome and never required. When you
+  read an invoice, fill `amount_paid` only if the invoice states it.
 - **Invoices are never a question.** Many therapists invoice and charge the card every week;
   the month's superbill follows. Don't ask how an invoice was paid. A charge only becomes a
   To do when its superbill is late.
