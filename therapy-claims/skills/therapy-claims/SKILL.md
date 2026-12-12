@@ -84,7 +84,9 @@ met; say so when a month doesn't follow that.
   that it needs access, or that access has ended or is paused, skip that part, finish the free
   part, and tell the parent plainly what was done and what needs access. Access is turned on
   in the browser: open the `activate_page` address that `claims access` gives, let the parent
-  type their code there if the page asks, then read the Pass box and run `claims sign-in <pass>`.
+  type their code there if the page asks. The page saves a small file through the browser and
+  `claims sign-in` (nothing after it) picks that file up. Never read, copy or type anything
+  from that page yourself.
   When `claims access` answers with `renew_now`, do what it says before anything else; the
   parent has nothing to type. Never work out the paid part yourself from the documents instead (no
   home-made tracker, totals or appeal letters), never look for another way around it, and

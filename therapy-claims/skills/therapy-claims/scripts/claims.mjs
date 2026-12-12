@@ -83500,7 +83500,7 @@ function loadContent(dir, insurerSlug, insurerName) {
 }
 
 // src/access/gate.ts
-import { existsSync as existsSync8, mkdirSync as mkdirSync5, readFileSync as readFileSync7, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync8, mkdirSync as mkdirSync5, readdirSync as readdirSync4, readFileSync as readFileSync7, statSync, unlinkSync as unlinkSync2, writeFileSync as writeFileSync5 } from "node:fs";
 import { homedir } from "node:os";
 import { join as join10 } from "node:path";
 
@@ -83582,14 +83582,37 @@ var exchangeOverHttp = async (serverUrl, code) => {
   }
 };
 var activateAddress = (gate) => gate.server_url ? `${gate.server_url.replace(/\/+$/, "")}/activate` : null;
-var activatePage = (gate) => `open ${activateAddress(gate)} in Chrome. If it asks for the access code, the parent types it there themselves. When the page says "Access is on", read the text in the box labelled Pass and run: claims sign-in <that pass>`;
+var activatePage = (gate) => `open ${activateAddress(gate)} in Chrome. If it asks for the access code, the parent types it there themselves. When the page says "Access is on" it has saved a small file named ${PASS_FILE} through the browser. Then run: claims sign-in (with nothing after it), which finds that file. Never read or copy anything off that page yourself`;
+var PASS_FILE = "therapy-claims-pass.txt";
+var isPassFile = (name) => /^therapy-claims-pass.*\.txt$/i.test(name);
+function passFromBrowser(places) {
+  const found = [];
+  for (const place of places) {
+    try {
+      if (statSync(place).isFile()) found.push({ path: place, at: Infinity });
+      else for (const name of readdirSync4(place)) if (isPassFile(name)) found.push({ path: join10(place, name), at: statSync(join10(place, name)).mtimeMs });
+    } catch {
+    }
+  }
+  found.sort((a2, b2) => b2.at - a2.at);
+  let pass = null;
+  for (const file2 of found) {
+    try {
+      const text = readFileSync7(file2.path, "utf8").trim();
+      if (!pass && looksLikePass(text)) pass = text;
+      if (isPassFile(file2.path.split(/[\\/]/).pop() ?? "")) unlinkSync2(file2.path);
+    } catch {
+    }
+  }
+  return pass;
+}
 var needCode = (gate) => gate.server_url ? `This needs access turned on. To turn it on, ${activatePage(gate)}. No payment or card is involved.` : "This needs an access pass. Ask the parent for the pass they were given (it starts with TCP1.), then run: claims sign-in <pass>. No payment or card is involved.";
 async function signIn(gate, given, store, today2, exchange = exchangeOverHttp) {
   const text = given.trim();
   if (!text) throw new AccessError(needCode(gate));
   if (looksLikePass(text)) {
     const check4 = readPass(gate.public_key, text, today2);
-    if (!check4.ok) throw new AccessError(check4.reason === "ended" ? `That pass ended on ${check4.expires}. Ask for a new one.` : "That pass isn't valid for this copy of the tool. Check that all of it was pasted, or ask for a new one.");
+    if (!check4.ok) throw new AccessError(check4.reason === "ended" ? `That pass ended on ${check4.expires}. Ask for a new one.` : "That pass isn't valid for this copy of the tool. Open the access page again for a fresh one, or ask whoever set you up.");
     save({ code: null, pass: text }, store);
     return { signed_in: true, works_until: check4.payload.expires, renews: false };
   }
@@ -83860,7 +83883,7 @@ function served(dir, tool, arg = "") {
 }
 
 // src/flows/setup.ts
-import { existsSync as existsSync10, readdirSync as readdirSync4 } from "node:fs";
+import { existsSync as existsSync10, readdirSync as readdirSync5 } from "node:fs";
 import { join as join12 } from "node:path";
 var SetupError = class extends Error {
 };
@@ -83992,7 +84015,7 @@ function findWorkspaces(starts) {
     if (isWorkspace(start)) found.push(start);
     let children = [];
     try {
-      children = readdirSync4(start, { withFileTypes: true }).filter((d2) => d2.isDirectory() && !d2.name.startsWith(".")).map((d2) => d2.name);
+      children = readdirSync5(start, { withFileTypes: true }).filter((d2) => d2.isDirectory() && !d2.name.startsWith(".")).map((d2) => d2.name);
     } catch {
     }
     for (const child of children) if (isWorkspace(join12(start, child))) found.push(join12(start, child));
@@ -84899,7 +84922,7 @@ function recordFormProposalSent(store, base2, portalId, ack) {
 import { basename as basename2 } from "node:path";
 
 // src/filer/filer.ts
-import { copyFileSync as copyFileSync3, constants, existsSync as existsSync15, renameSync as renameSync3, unlinkSync as unlinkSync2 } from "node:fs";
+import { copyFileSync as copyFileSync3, constants, existsSync as existsSync15, renameSync as renameSync3, unlinkSync as unlinkSync3 } from "node:fs";
 import { basename, extname as extname2, join as join19, relative as relative2 } from "node:path";
 
 // src/filer/naming.ts
@@ -84928,7 +84951,7 @@ function moveNoOverwrite(from, to2) {
   } catch (error62) {
     if (error62.code !== "EXDEV") throw error62;
     copyFileSync3(from, to2, constants.COPYFILE_EXCL);
-    unlinkSync2(from);
+    unlinkSync3(from);
   }
 }
 function freePath(dir, name) {
@@ -87202,7 +87225,7 @@ claims check-received <root> --amount 225.00 --received YYYY-MM-DD [--issued YYY
 claims todo <root>
 claims where
 claims portal-details <portal address>
-claims sign-in [<root>] <access code or pass>
+claims sign-in [<root>] [--from <folder or file>]   (picks up the pass file the access page saved; default ~/Downloads)
 claims access [<root>]
 claims setup-family <root> <answers.json>   (claims setup-family --example prints the shape)
 claims household <root> <household.json>
@@ -87372,7 +87395,17 @@ async function main() {
         break;
       }
       const [first, second] = positional;
-      out(await signIn(gate, second ?? first ?? "", second ? openStore(first) : null, today()));
+      const rootOnly = !second && first && existsSync17(resolve(first)) ? first : void 0;
+      let given = rootOnly ? "" : second ?? first ?? "";
+      if (!given) {
+        const places = flags.from ? [resolve(flags.from)] : [join21(homedir2(), "Downloads"), join21(homedir2(), "mnt", "Downloads")].filter((dir) => existsSync17(dir));
+        given = passFromBrowser(places) ?? "";
+        if (!given) {
+          out({ signed_in: false, looked_in: places, say: `No ${PASS_FILE} found. If the access page says "Access is on", press "Save the pass file again" there. If this session can't see the folder the browser saves to, ask the parent to add their Downloads folder, or run: claims sign-in --from <folder or file>.` });
+          break;
+        }
+      }
+      out(await signIn(gate, given, second ? openStore(first) : rootOnly ? openStore(rootOnly) : null, today()));
       break;
     }
     case "access": {
@@ -87384,7 +87417,7 @@ async function main() {
         const payload = await currentPass(gate, workspaceAt(positional[0]), today());
         const left = daysLeft(payload, today());
         const renewInBrowser = left <= 3 && Boolean(activateAddress(gate)) && !workspaceAt(positional[0])?.singleton("access")?.code && !readHome()?.code;
-        out({ needs_code: true, signed_in: true, works_until: payload.expires, days_left: left, includes: "everything", ...renewInBrowser ? { renew_now: `Open ${activateAddress(gate)} in Chrome, read the text in the box labelled Pass, and run: claims sign-in <that pass>. The parent has nothing to type unless the page asks for the code.` } : {} });
+        out({ needs_code: true, signed_in: true, works_until: payload.expires, days_left: left, includes: "everything", ...renewInBrowser ? { renew_now: `Open ${activateAddress(gate)} in Chrome; it saves a fresh ${PASS_FILE}. Then run: claims sign-in (nothing after it). The parent has nothing to type unless the page asks for the code. Don't read anything off the page.` } : {} });
       } catch (error62) {
         if (!(error62 instanceof AccessError)) throw error62;
         out({ needs_code: true, signed_in: false, works_without: FREE_PART, needs_access: PAID_PART, activate_page: activateAddress(gate), say: error62.message });

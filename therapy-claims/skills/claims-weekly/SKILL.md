@@ -7,7 +7,7 @@ Read the `therapy-claims` skill first and follow its rules throughout. `claims` 
 
 This is `/claims-run` for when the parent may not be there. It reads and drafts only, and it never waits on an answer.
 
-0. `claims access "<root>"`. If it answers with `renew_now`, open the page it names in Chrome, read the Pass box and run `claims sign-in "<root>" <pass>`. If the page asks for a code instead, skip this and put "Access needs turning on again: run /claims-setup" at the top of the report.
+0. `claims access "<root>"`. If it answers with `renew_now`, open the page it names in Chrome (it saves a small pass file) and run `claims sign-in "<root>"` with nothing after it. If the page asks for a code instead, skip this and put "Access needs turning on again: run /claims-setup" at the top of the report.
 1. File what the parent dropped into "Docs to file" since last time (see "Reading a document" in the skill).
 2. `claims run-start <root>`, then for each portal with a recipe:
    - Open it. If it isn't signed in, `claims portal-pause <root> <portal id>` and move on. Don't ask and don't wait.

@@ -7,7 +7,7 @@ Read the `therapy-claims` skill first and follow its rules throughout. `claims` 
 
 This run reads and drafts only. Anything that needs approval waits for the parent.
 
-1. `claims access "<root>"`. If it answers with `renew_now`, do that first (open the page it names in Chrome, read the Pass box, `claims sign-in "<root>" <pass>`). Collecting, naming and filing work either way. If it answers `signed_in: false`, do steps 2 to 5 as usual, skip step 6, and end the summary with what was downloaded and filed plus one line that the tracker and next steps need an access code.
+1. `claims access "<root>"`. If it answers with `renew_now`, do that first (open the page it names in Chrome, which saves a small pass file, then run `claims sign-in "<root>"` with nothing after it; never read anything off that page). Collecting, naming and filing work either way. If it answers `signed_in: false`, do steps 2 to 5 as usual, skip step 6, and end the summary with what was downloaded and filed plus one line that the tracker and next steps need an access code.
 2. `claims run-start <root>`. If it answers `resumed: true`, an earlier run was cut short: read each portal's `state` and `pending_downloads` and carry on from there. Don't start a portal over.
 
 3. Work one portal from start to finish before opening the next: portals sign people out after a few idle minutes. While any portal is still being collected, only download: don't read, name or file documents until step 4. Don't build the dashboard or give totals or findings until step 6 has run with every portal done or deliberately left for later; if the run has to stop early, say how far it got and that it will pick up from there.
