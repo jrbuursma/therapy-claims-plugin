@@ -82294,6 +82294,8 @@ var recipe = external_exports.object({
   sign_in_marker: external_exports.object({ url_contains: external_exports.string() }),
   documents: external_exports.array(documentSource).default([]),
   claims_list: external_exports.object({ navigate: external_exports.array(external_exports.string()), columns: external_exports.record(external_exports.string(), external_exports.string()), note: external_exports.string().optional() }).optional(),
+  /** Where the insurer lists appeals the family has sent, when it has such a page. Read only. */
+  appeals_list: external_exports.object({ navigate: external_exports.array(external_exports.string()), note: external_exports.string().optional() }).optional(),
   accumulators: external_exports.object({ navigate: external_exports.array(external_exports.string()) }).optional(),
   provider_directory: external_exports.object({ navigate: external_exports.array(external_exports.string()), filters: external_exports.array(external_exports.string()) }).optional(),
   /** Where the plan's own booklet is (the summary plan description), for an insurer's portal. */
@@ -83061,6 +83063,10 @@ var portal = external_exports.object({
    * document (`plan_booklet` for the plan's booklet). Learned on this computer by trying.
    */
   download_methods: external_exports.record(external_exports.string(), external_exports.string()).default({}),
+  /** Insurer portals: when its list of appeals was last read, and how many it showed. */
+  appeals_read: external_exports.object({ date: isoDate, found: external_exports.number().int() }).optional(),
+  /** When the parent last said whether they have any appeals the site doesn't show. */
+  appeals_asked: isoDate.optional(),
   notes: external_exports.string().optional()
 });
 var localRecipe = external_exports.object({
@@ -85380,6 +85386,71 @@ var claimsListEntry = external_exports.object({
   service_from: isoDate.nullable().optional(),
   service_to: isoDate.nullable().optional()
 });
+var appealsListEntry = external_exports.object({
+  /** The insurer's own number for the appeal, when the list shows one. */
+  reference: external_exports.string().nullable(),
+  claim_number: external_exports.string().nullable(),
+  provider_name: external_exports.string().nullable().default(null),
+  submitted_date: isoDate.nullable(),
+  /** in_review: no decision yet. decided_for_you: overturned or approved. decided_against: upheld or denied. */
+  status: external_exports.enum(["in_review", "decided_for_you", "decided_against", "unknown"]),
+  decision_date: isoDate.nullable().default(null),
+  /** The status exactly as the insurer's page words it. */
+  status_as_shown: external_exports.string().default("")
+});
+function importAppealsList(store, entries, portalId, today2) {
+  const event2 = store.appendEvent({ actor: "agent", type: "portal.appeals_list_read", data: { portal_id: portalId, appeals: entries.length } });
+  const source = `portal:${portalId}:${event2.id}`;
+  const providers = store.list("providers");
+  const named = (text) => {
+    const want = (text ?? "").toLowerCase().replace(/[^a-z]/g, "");
+    return want ? providers.find((p) => [p.display_name, ...p.aliases].some((n2) => n2.toLowerCase().replace(/[^a-z]/g, "") === want))?.id ?? null : null;
+  };
+  let imported = 0;
+  let updated = 0;
+  const ids = [];
+  entries.forEach((entry, index) => {
+    const e2 = appealsListEntry.parse(entry);
+    const claim3 = e2.claim_number ? store.get("claims", `clm_${e2.claim_number}`) : void 0;
+    const status = e2.status === "decided_for_you" ? "won" : e2.status === "decided_against" ? "lost" : "waiting_on_insurer";
+    const sent = e2.submitted_date ? { date: e2.submitted_date, channel: "unknown", confirmation: e2.reference } : null;
+    const outcome = status === "won" || status === "lost" ? { result: e2.status_as_shown || (status === "won" ? "Decided for you" : "Decided against you"), recovered: null, date: e2.decision_date ?? today2 } : null;
+    const existing2 = store.list("cases").find((c2) => c2.type === "appeal" && (e2.reference && c2.insurer_case_number === e2.reference || e2.claim_number && c2.claim_refs.includes(e2.claim_number) && (c2.sent !== null || !c2.source.includes("derived"))));
+    if (existing2) {
+      store.patch("cases", existing2.id, { status, insurer_case_number: e2.reference ?? existing2.insurer_case_number, sent: existing2.sent ?? sent, outcome: outcome ?? existing2.outcome }, { actor: "agent", type: "cases.portal_update" });
+      updated += 1;
+      ids.push(existing2.id);
+      return;
+    }
+    const id = `case_appeal_portal-${(e2.reference ?? e2.claim_number ?? `${e2.submitted_date ?? "undated"}-${index + 1}`).toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+    const draft = caseRecord.omit({ created_at: true, updated_at: true }).parse({
+      id,
+      source: [source],
+      type: "appeal",
+      title: `Appeal${e2.claim_number ? ` of claim ${e2.claim_number}` : ""}${e2.submitted_date ? `, sent ${e2.submitted_date}` : ""} (from the insurer's site)`,
+      provider_id: claim3?.provider_id ?? named(e2.provider_name),
+      claim_refs: e2.claim_number ? [e2.claim_number] : [],
+      session_ids: uniq((claim3?.lines ?? []).map((l2) => l2.session_id).filter((x2) => Boolean(x2))),
+      amount_at_issue: (claim3?.lines ?? []).reduce((n2, l2) => n2 + (l2.billed ?? 0), 0),
+      deadline: null,
+      status,
+      insurer_case_number: e2.reference,
+      sent,
+      outcome,
+      notes: e2.status_as_shown ? `The insurer's site shows: ${e2.status_as_shown}.` : void 0
+    });
+    store.upsert("cases", draft, { actor: "agent", type: "cases.imported" });
+    imported += 1;
+    ids.push(id);
+  });
+  if (store.get("portals", portalId)) store.patch("portals", portalId, { appeals_read: { date: today2, found: entries.length } }, { actor: "agent", type: "portal.appeals_read" });
+  return { imported, updated, cases: ids };
+}
+function recordAppealsAsked(store, today2) {
+  const insurers = store.list("portals").filter((p) => p.kind.startsWith("insurer:"));
+  for (const p of insurers) store.patch("portals", p.id, { appeals_asked: today2 }, { actor: "parent", type: "portal.appeals_asked" });
+  return insurers.map((p) => p.id);
+}
 function importClaimsList(store, entries, portalId) {
   const skipped = [];
   let imported = 0;
@@ -86005,6 +86076,22 @@ function surprises(store, asOf) {
         { says: "Yes, I sent them", then: `Ask roughly when and how (fax, mail or the insurer's site), then claims case-sent <root> ${c2.id} --sent-by parent --date <date> --channel <fax|mail|portal>, then reconcile.` },
         { says: "No, not yet", then: "Nothing to run. It stays on the To do list with its due date." },
         { says: "Not sure", then: "Nothing to run. Say what the insurer's site shows, and that it stays on the To do list until they know." }
+      ]
+    });
+  }
+  const insurerPortals = store.list("portals").filter((p) => p.kind.startsWith("insurer:"));
+  if (insurerPortals.length && !insurerPortals.some((p) => p.appeals_asked)) {
+    const known = store.list("cases").filter((c2) => c2.type === "appeal" && (c2.sent !== null || ["sent", "waiting_on_insurer", "won", "lost"].includes(c2.status)));
+    const read = insurerPortals.find((p) => p.appeals_read);
+    const list = known.map((c2) => `${c2.title}${c2.status === "won" ? ", decided for you" : c2.status === "lost" ? ", decided against you" : ", waiting on the insurer"}`).join("; ");
+    out2.push({
+      kind: "appeals",
+      provider_id: null,
+      found: `${read ? read.appeals_read.found === 0 ? "The insurer's site lists no appeals for this child." : `The insurer's site lists ${read.appeals_read.found === 1 ? "one appeal" : `${read.appeals_read.found} appeals`}.` : "I couldn't read a list of appeals on the insurer's site."}${known.length ? ` On file now: ${list}.` : ""}`,
+      ask: known.length ? "Have you sent any other appeals, by fax, mail or phone, that aren't on this list?" : "Have you sent any appeals, by fax, mail or the insurer's site?",
+      answers: [
+        { says: known.length ? "No, that's all of them" : "No appeals", then: "claims appeals-list <root> --parent-says done" },
+        { says: "Yes", then: "Ask about one appeal at a time: which therapist and month or claim, roughly when it was sent, and whether an answer came. Save each with claims import-case (--example prints the shape), then claims appeals-list <root> --parent-says done, then reconcile." }
       ]
     });
   }
@@ -87264,6 +87351,8 @@ claims setup-family <root> <answers.json>   (claims setup-family --example print
 claims household <root> <household.json>
 claims provider <root> <provider.json>
 claims portal <root> <portal.json>
+claims appeals-list <root> <rows.json> --portal <portal id>   (the insurer's own list of appeals; an empty list still counts)
+claims appeals-list <root> --parent-says done   (the parent has said whether there are appeals the site doesn't show)
 claims import-case <root> <case.json>   (claims import-case --example prints the shape)
 claims prior-submission <root> --provider <id> --period YYYYMM --date YYYY-MM-DD [--confirmation N]
 claims paid <root> --provider <id> --period YYYYMM [--date YYYY-MM-DD]
@@ -87349,7 +87438,7 @@ function readGate() {
 var workspaceAt = (root) => root && existsSync17(join21(resolve(root), ".claims", "config.json")) ? new Store(resolve(root)) : null;
 var UNGATED = /* @__PURE__ */ new Set(["init", "where", "sign-in", "access"]);
 var FREE = /* @__PURE__ */ new Set([
-  ...["text", "ingest", "portal-details", "claims-list", "setup-family", "household", "provider", "portal", "served"],
+  ...["text", "ingest", "portal-details", "claims-list", "appeals-list", "setup-family", "household", "provider", "portal", "served"],
   ...["run-start", "run-status", "run-finish", "portal-pause", "portal-resume", "portal-done", "portal-recipe"],
   ...["collect-plan", "collect-approve", "collect-save", "collect-pending", "collect-pickup", "collect-downloaded", "download-methods", "download-method"],
   ...["discover-draft", "discover-confirm", "discover-share", "redact-report", "redact-recipe", "plan-booklet"]
@@ -87401,6 +87490,15 @@ async function main() {
     case "claims-list": {
       const store = openStore(positional[0]);
       out(importClaimsList(store, JSON.parse(readFileSync14(resolve(positional[1] ?? ""), "utf8")), flags.portal ?? "unknown"));
+      break;
+    }
+    case "appeals-list": {
+      const store = openStore(positional[0]);
+      if (flags["parent-says"] !== void 0) {
+        out({ noted_for: recordAppealsAsked(store, today()) });
+        break;
+      }
+      out(importAppealsList(store, JSON.parse(readFileSync14(resolve(positional[1] ?? ""), "utf8")), flags.portal ?? "unknown", today()));
       break;
     }
     case "reconcile": {

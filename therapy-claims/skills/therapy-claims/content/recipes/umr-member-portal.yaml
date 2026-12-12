@@ -2,7 +2,7 @@
 # and filters. Not yet run end to end by the plugin, so unverified. The claim form is not in
 # this version; it is added together with the engine support its extra steps need.
 id: umr-member-portal
-version: 6
+version: 7
 verified: false
 match: { url_pattern: "https://member.umr.com/*" }
 signed_in_marker: { text_any: ["Claims and EOBs", "Message center"] }
@@ -35,6 +35,9 @@ claims_list:
   navigate: ["Claims and EOBs", "Member-submitted claims"]
   columns: { confirmation_number: "Transaction number", patient_name: "Person", provider_name: "Provider", received_date: "Submission date", status: "Status" }
   note: "Set Person to the child and Time period to the longest offered, then Apply: the list opens on the account holder and the last 30 days. Dates and statuses only. Never read amounts from this list."
+appeals_list:
+  navigate: ["Claims and EOBs", "Claim appeals", "Dashboard"]
+  note: "The menu entry was seen in December 2026; the page's own layout has not been read yet, so read it as it is. Set Person to the child and the longest period if it offers filters. For each appeal take its reference number, the claim number, the provider, the date sent, the status as worded and any decision date. Read only: never open Submit appeal."
 accumulators:
   navigate: ["Home"]
 provider_directory:

@@ -228,6 +228,23 @@
             "columns"
           ]
         },
+        "appeals_list": {
+          "type": "object",
+          "properties": {
+            "navigate": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "navigate"
+          ]
+        },
         "accumulators": {
           "type": "object",
           "properties": {
