@@ -61933,6 +61933,11 @@ function approveCase(store, caseId) {
   const event2 = store.appendEvent({ actor: "parent", type: "approval.granted", collection: "cases", record_id: c2.id, data: { draft: c2.draft } });
   return store.patch("cases", c2.id, { approved_by: event2.id });
 }
+function recordParentSentCase(store, caseId, sent) {
+  const c2 = store.must("cases", caseId);
+  if (c2.sent) throw new ApprovalError("This case is already recorded as sent.");
+  return store.patch("cases", c2.id, { status: "waiting_on_insurer", sent: { date: sent.date, channel: sent.channel ?? "unknown", confirmation: sent.confirmation ?? null } }, { actor: "parent", type: "case.sent_by_parent" });
+}
 function recordCaseSent(store, caseId, sent) {
   const c2 = store.must("cases", caseId);
   if (c2.sent) throw new ApprovalError("This case is already recorded as sent.");
@@ -85975,6 +85980,34 @@ function surprises(store, asOf) {
       ]
     });
   }
+  const eobs = store.list("eobs");
+  const submissions = store.list("submissions");
+  const letters = store.list("letters").filter((l2) => l2.letter_type === "records_request");
+  for (const c2 of store.list("cases")) {
+    if (c2.type !== "records" || !["open", "drafted", "awaiting_approval"].includes(c2.status) || c2.sent) continue;
+    const mine = letters.filter((l2) => l2.claim_refs.some((ref) => c2.claim_refs.includes(ref))).sort((a2, b2) => a2.date.localeCompare(b2.date));
+    const first = mine[0];
+    if (!first) continue;
+    const since = [];
+    if (mine.length > 1) since.push(`the insurer wrote again on ${mine.slice(1).map((l2) => shortDate(l2.date)).join(", ")}`);
+    const sentIn = submissions.filter((x2) => x2.date > first.date && (x2.provider_id === c2.provider_id || x2.session_ids.some((id) => c2.session_ids.includes(id))));
+    if (sentIn.length) since.push(`its list of what you sent in shows ${sentIn.length === 1 ? "one item" : `${sentIn.length} items`} for ${name(c2.provider_id)} (${uniq(sentIn.map((x2) => shortDate(x2.date))).join(", ")})`);
+    const later = eobs.filter((e2) => c2.claim_refs.includes(e2.claim_number) && e2.notice_date > first.date).sort((a2, b2) => a2.notice_date.localeCompare(b2.notice_date));
+    if (later.length) since.push(`it issued a new notice for the claim on ${shortDate(later.at(-1).notice_date)}`);
+    const state = c2.claim_refs.map((ref) => store.get("claims", `clm_${ref}`)?.portal_status).find((x2) => x2 && x2 !== "unknown");
+    if (state) since.push(`the claim shows as ${state === "held" ? "on hold" : state === "processing" ? "in process" : "finished"}`);
+    out2.push({
+      kind: "records_requested",
+      provider_id: c2.provider_id,
+      found: `The insurer's letter of ${shortDate(first.date)} asks for ${first.requested_items.length ? first.requested_items.join(", ") : "records"} for claim ${c2.claim_refs.join(", ")} (${name(c2.provider_id)}, ${dollars(c2.amount_at_issue)})${first.due_date ? `, reply due ${shortDate(first.due_date)}` : ""}. ${since.length ? `On the insurer's site since then: ${since.join("; ")}.` : "Nothing on the insurer's site since then shows a reply."}`,
+      ask: `Have you already sent the records for claim ${c2.claim_refs.join(", ")}?`,
+      answers: [
+        { says: "Yes, I sent them", then: `Ask roughly when and how (fax, mail or the insurer's site), then claims case-sent <root> ${c2.id} --sent-by parent --date <date> --channel <fax|mail|portal>, then reconcile.` },
+        { says: "No, not yet", then: "Nothing to run. It stays on the To do list with its due date." },
+        { says: "Not sure", then: "Nothing to run. Say what the insurer's site shows, and that it stays on the To do list until they know." }
+      ]
+    });
+  }
   return out2;
 }
 
@@ -87242,6 +87275,7 @@ claims case-evidence <root> <case id> --date YYYY-MM-DD --description "..." [--f
 claims case-refresh <root> <case id>
 claims case-approve <root> <case id>
 claims case-sent <root> <case id> --date YYYY-MM-DD [--confirmation N] [--insurer-case N]
+claims case-sent <root> <case id> --sent-by parent --date YYYY-MM-DD [--channel fax|mail|portal]   (the parent already sent it themselves)
 claims message <root> <to-do id> [--as-of YYYY-MM-DD]
 claims submit-plan <root> [--as-of YYYY-MM-DD] [--corrected <session ids, comma separated> --reason "..."]
 claims submit-approve <root> --digest <digest> [--as-of ...] [--corrected ... --reason "..."]
@@ -87569,6 +87603,11 @@ async function main() {
     case "case-sent": {
       const store = openStore(positional[0]);
       if (!flags.date) throw new Error("Give --date.");
+      if (flags["sent-by"] === "parent") {
+        const mine = recordParentSentCase(store, positional[1] ?? "", { date: flags.date, channel: flags.channel ?? null, confirmation: flags.confirmation ?? null });
+        out({ status: mine.status, sent: mine.sent });
+        break;
+      }
       const c2 = recordCaseSent(store, positional[1] ?? "", { date: flags.date, confirmation: flags.confirmation ?? null, insurer_case_number: flags["insurer-case"] ?? null });
       out({ status: c2.status, sent: c2.sent });
       break;

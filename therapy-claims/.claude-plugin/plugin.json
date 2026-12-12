@@ -1,7 +1,7 @@
 {
   "name": "therapy-claims",
   "displayName": "Therapy Claims",
-  "version": "0.2.202612122213",
+  "version": "0.2.202612122312",
   "description": "Audits a child's out-of-network therapy claims on the parent's own computer: collects and files the paperwork, reconciles every session, and prepares what to file, chase and appeal. The parent signs in and approves; nothing else leaves the machine.",
   "author": {
     "name": "Claims Agent pilot"
