@@ -209,6 +209,10 @@ Record what the parent says with the tool, never by editing data, then run `clai
 - **"I already have an appeal (or records request, or phone case) going."**
   `claims import-case --example` prints the shape; save theirs with
   `claims import-case <root> <file>`. Never start a second case for the same thing.
+- **The dashboard keeps itself current.** Once it exists, every command that records a fact or
+  a decision (a case sent, an appeal imported, a payment, a filing the parent tells you about)
+  rebuilds it. After such a change, say the dashboard is updated and ask them to reload the page
+  if it is open; never tell them to run another command to see the change.
 - **"I already sent those records."** For a records request the tool already lists:
   ask roughly when and how, then
   `claims case-sent <root> <case id> --sent-by parent --date <date> --channel <fax|mail|portal>`.

@@ -85923,7 +85923,8 @@ function syncCasesAndRequests(store, content, result, asOf) {
     });
   }
   const unmatched = /* @__PURE__ */ new Map();
-  for (const line of result.unmatched_claim_lines) unmatched.set(line.claim_number, [...unmatched.get(line.claim_number) ?? [], line]);
+  const windowStart = store.singleton("config")?.audit_start ?? "";
+  for (const line of result.unmatched_claim_lines.filter((l2) => l2.service_date >= windowStart)) unmatched.set(line.claim_number, [...unmatched.get(line.claim_number) ?? [], line]);
   for (const [claimNumber, lines] of unmatched) {
     const dates2 = lines.map((l2) => l2.service_date).sort();
     const claim3 = store.get("claims", `clm_${claimNumber}`);
@@ -86966,32 +86967,62 @@ function monthRows(store, facts) {
     const waiting = claimable.filter((f2) => WAITING.includes(f2.session.status));
     const denied = claimable.filter((f2) => f2.session.status === "denied");
     const decided = mine.filter((f2) => f2.line !== null);
+    const detailOf = (f2) => {
+      const st2 = f2.session.status;
+      if (NOT_FILED.includes(st2)) return "not_submitted";
+      if (st2 === "denied" || st2 === "held_for_records") {
+        if (dispute.records.has(f2.session.id)) return "info_sent";
+        if (st2 === "held_for_records" || f2.session.break_codes.includes("B07")) return "needs_records";
+        if (f2.session.break_codes.includes("B08")) return "needs_correction";
+        return "denied";
+      }
+      if (WAITING.includes(st2)) return "with_insurer";
+      if (f2.issued > 0) return "paid";
+      return f2.outcome === "deductible" ? "deductible" : "nothing_paid";
+    };
+    const ORDER = ["paid", "deductible", "nothing_paid", "info_sent", "needs_records", "needs_correction", "denied", "with_insurer", "not_submitted"];
+    const WORDS = {
+      paid: "paid",
+      deductible: "applied to your deductible",
+      nothing_paid: "decided with nothing paid",
+      info_sent: "waiting on records you sent",
+      needs_records: "on hold until the insurer gets records",
+      needs_correction: "needing a corrected claim",
+      denied: "denied",
+      with_insurer: "with the insurer",
+      not_submitted: "not submitted yet"
+    };
+    const ALONE = {
+      paid: "Paid",
+      deductible: "Applied to your deductible",
+      nothing_paid: "Decided, nothing paid",
+      info_sent: "Records sent, waiting on the insurer",
+      needs_records: "On hold: the insurer asked for records",
+      needs_correction: "Needs a corrected claim",
+      denied: "Denied",
+      with_insurer: "With the insurer",
+      not_submitted: "Not submitted yet"
+    };
+    const tally = /* @__PURE__ */ new Map();
+    for (const f2 of claimable) tally.set(detailOf(f2), (tally.get(detailOf(f2)) ?? 0) + 1);
+    const present = ORDER.filter((d2) => tally.has(d2));
+    const needsAction = (tally.get("needs_records") ?? 0) + (tally.get("needs_correction") ?? 0) + (tally.get("denied") ?? 0);
+    const settled = (tally.get("paid") ?? 0) + (tally.get("deductible") ?? 0) + (tally.get("nothing_paid") ?? 0);
     let stage;
     if (own2.length === 0) stage = "in_network_share";
     else if (claimable.length === 0) stage = "not_claimable";
     else if (notFiled.length === claimable.length) stage = "not_submitted";
     else if (notFiled.length > 0) stage = "partly_submitted";
-    else if (waiting.length > 0) stage = "with_insurer";
-    else if (denied.length > 0) stage = "denied";
+    else if (needsAction > 0 && settled === 0) stage = "denied";
+    else if (settled === 0) stage = "with_insurer";
     else stage = "decided";
     const inAppeal = own2.filter((f2) => appealed.has(f2.session.id));
     const underAppeal = sum(inAppeal.map((f2) => f2.session.charge - f2.issued));
-    const recordsOut = denied.filter((f2) => dispute.records.has(f2.session.id));
-    const stillDenied = denied.length - recordsOut.length;
-    const paidOnes = claimable.filter((f2) => f2.issued > 0 || f2.outcome === "deductible").length;
-    const visits = (n2) => `${n2} ${n2 === 1 ? "visit" : "visits"}`;
     let label;
-    if (stage === "partly_submitted") label = `${claimable.length - notFiled.length} of ${claimable.length} submitted`;
-    else if (stage === "denied" && paidOnes > 0) {
-      stage = "decided";
-      label = `${paidOnes} of ${claimable.length} paid, ${recordsOut.length ? `${visits(recordsOut.length)} waiting on records you sent` : ""}${recordsOut.length && stillDenied ? ", " : ""}${stillDenied ? `${stillDenied} denied` : ""}`;
-    } else if (stage === "denied" && stillDenied === 0) {
-      stage = "with_insurer";
-      label = "Records sent, waiting on the insurer";
-    } else if (stage === "denied") label = recordsOut.length ? `${stillDenied} denied, ${visits(recordsOut.length)} waiting on records you sent` : STAGE_LABEL.denied;
-    else if (stage === "decided") label = mine.some((f2) => f2.issued > f2.received) ? "Paid, check to confirm" : sum(mine.map((f2) => f2.issued)) > 0 ? "Paid" : "Decided, nothing paid";
-    else label = STAGE_LABEL[stage];
-    if (inAppeal.length > 0 && underAppeal > 0) label = stage === "decided" || stage === "denied" ? `${label}; ${dollars(underAppeal)} under appeal` : `${label}; ${dollars(underAppeal)} under appeal`;
+    if (present.length === 0) label = STAGE_LABEL[stage];
+    else if (present.length === 1) label = present[0] === "paid" && mine.some((f2) => f2.issued > f2.received) ? "Paid, check to confirm" : ALONE[present[0]];
+    else label = present.map((d2, i2) => `${tally.get(d2)}${i2 === 0 ? ` of ${claimable.length}` : ""} ${WORDS[d2]}`).join(", ");
+    if (inAppeal.length > 0 && underAppeal > 0) label = `${label}; ${dollars(underAppeal)} under appeal`;
     const responsibility = sum(direct.filter((f2) => f2.line).map((f2) => f2.line.deductible + f2.line.coinsurance + f2.line.not_covered));
     const directCharged = sum(direct.filter((f2) => f2.line).map((f2) => f2.session.charge));
     const sessionIds = new Set(mine.map((f2) => f2.session.id));
@@ -87124,11 +87155,20 @@ function yearView(store, content, reconciliation, year, asOf, label) {
       stateLabel = "Denied";
       notes.push(...uniq(eob2.lines.flatMap((l2) => l2.remark_codes)).map((c2) => remarkInfo(store, content, c2, eob2).meaning).filter((m2) => Boolean(m2)));
     }
-    if (eob2 && (state === "paid" || state === "deductible")) {
+    if (eob2) {
+      const onHold = sessions.filter((f2) => f2.claim?.id === claim3.id && (f2.session.status === "denied" || f2.session.status === "held_for_records"));
+      const sent = onHold.filter((f2) => dispute.records.has(f2.session.id)).length;
+      const needRecords = onHold.filter((f2) => !dispute.records.has(f2.session.id) && (f2.session.status === "held_for_records" || f2.session.break_codes.includes("B07"))).length;
+      const needFix = onHold.filter((f2) => !dispute.records.has(f2.session.id) && f2.session.status === "denied" && !f2.session.break_codes.includes("B07") && f2.session.break_codes.includes("B08")).length;
+      const flat = onHold.length - sent - needRecords - needFix;
       const turnedDown = eob2.lines.filter((l2) => l2.allowed === 0 && l2.plan_paid === 0).length;
-      if (turnedDown > 0) stateLabel = `${state === "paid" ? "Paid" : "Applied to your deductible"} for ${eob2.lines.length - turnedDown} of ${eob2.lines.length} visits, ${turnedDown} denied`;
+      const rest = [sent ? `${sent} waiting on records you sent` : "", needRecords ? `${needRecords} on hold until the insurer gets records` : "", needFix ? `${needFix} needing a corrected claim` : "", flat ? `${flat} denied` : ""].filter(Boolean);
+      if (state === "paid" || state === "deductible") {
+        if (turnedDown > 0) stateLabel = `${state === "paid" ? "Paid" : "Applied to your deductible"} for ${eob2.lines.length - turnedDown} of ${eob2.lines.length} visits${rest.length ? `, ${rest.join(", ")}` : `, ${turnedDown} not paid`}`;
+      } else if (state === "denied" && onHold.length > 0 && flat === 0) {
+        stateLabel = sent === onHold.length ? "Records sent, waiting on the insurer" : needRecords === onHold.length ? "On hold: the insurer asked for records" : needFix === onHold.length ? "Needs a corrected claim" : `Not paid: ${rest.join(", ")}`;
+      }
     }
-    if (dispute.recordsClaims.has(claim3.claim_number) && sessions.some((f2) => dispute.records.has(f2.session.id))) stateLabel += "; records sent, waiting on the insurer";
     if (dispute.appealClaims.has(claim3.claim_number) || sessions.some((f2) => dispute.appeal.has(f2.session.id))) stateLabel += "; under appeal";
     if (eob2 && eob2.version > 1) notes.push(`Reprocessed: this is notice ${eob2.version} for the claim.`);
     const open2 = cases.find((c2) => c2.claim_refs.includes(claim3.claim_number) && !["closed", "won", "lost", "excluded"].includes(c2.status));
@@ -87991,7 +88031,18 @@ ${page}`));
       console.error(USAGE);
       process.exitCode = command ? 1 : 0;
   }
+  if (command && REFRESHES.has(command) && positional[0] && !process.exitCode && (!gate || pass)) {
+    try {
+      const store = openStore(positional[0]);
+      if (existsSync17(join21(store.root, DASHBOARD_FILE))) {
+        const content = contentFor(store);
+        writeViews(store, content, rebuild(store, content, today()), { templatePath: templatePath() });
+      }
+    } catch {
+    }
+  }
 }
+var REFRESHES = /* @__PURE__ */ new Set(["case-sent", "case-approve", "import-case", "appeals-list", "claims-list", "prior-submission", "paid", "other-charges", "check-received", "plan-rules", "setup-family", "household", "provider", "submit-confirm"]);
 main().catch((error62) => {
   if (error62 instanceof AccessError || error62 instanceof SealedContentError) {
     console.error(error62.message);
