@@ -86870,12 +86870,27 @@ var PAPERWORK_CODES = ["B01", "B02", "B03", "B04", "B13", "B14", "B15"];
 var SEGMENT_LABEL = {
   reimbursed: "Reimbursed",
   waiting: "Waiting on the insurer",
-  appeal: "Denied, in dispute",
+  appeal: "Under appeal or denied",
   not_filed: "Not filed yet",
   direct_billed: "Your share, in network",
   not_covered: "Not reimbursed"
 };
-function splitSegments(facts) {
+function inDispute(store) {
+  const out2 = { appeal: /* @__PURE__ */ new Set(), records: /* @__PURE__ */ new Set(), appealClaims: /* @__PURE__ */ new Set(), recordsClaims: /* @__PURE__ */ new Set() };
+  const status = new Map(store.list("sessions").map((x2) => [x2.id, x2.status]));
+  for (const c2 of store.list("cases")) {
+    const kind = c2.type === "appeal" || c2.type === "network_gap" ? "appeal" : c2.type === "records" ? "records" : null;
+    if (!kind) continue;
+    const out_ = ["sent", "waiting_on_insurer"].includes(c2.status) || c2.sent !== null && !["won", "lost", "closed", "excluded"].includes(c2.status) || c2.type === "network_gap" && c2.gap_status === "requested";
+    if (!out_) continue;
+    const onClaims = c2.claim_refs.flatMap((ref) => (store.get("claims", `clm_${ref}`)?.lines ?? []).map((l2) => l2.session_id).filter((id) => Boolean(id)));
+    for (const ref of c2.claim_refs) (kind === "appeal" ? out2.appealClaims : out2.recordsClaims).add(ref);
+    if (kind === "appeal") for (const id of [...c2.session_ids, ...onClaims]) out2.appeal.add(id);
+    else for (const id of c2.session_ids.length ? c2.session_ids : onClaims) if (["denied", "held_for_records"].includes(status.get(id) ?? "")) out2.records.add(id);
+  }
+  return out2;
+}
+function splitSegments(facts, appealed = /* @__PURE__ */ new Set(), recordsSent = /* @__PURE__ */ new Set()) {
   const seg = { reimbursed: 0, waiting: 0, appeal: 0, not_filed: 0, direct_billed: 0, not_covered: 0 };
   for (const f2 of facts) {
     const charge = f2.session.charge;
@@ -86883,11 +86898,14 @@ function splitSegments(facts) {
     if (f2.direct_billed) seg.direct_billed += charge;
     else if (WAITING.includes(status)) seg.waiting += charge;
     else if (NOT_FILED.includes(status)) seg.not_filed += charge;
+    else if (status === "denied" && recordsSent.has(f2.session.id) && !appealed.has(f2.session.id)) seg.waiting += charge;
     else if (status === "denied") seg.appeal += charge;
     else if (f2.outcome === "paid" || f2.outcome === "deductible") {
       seg.reimbursed += f2.issued;
-      seg.not_covered += charge - f2.issued;
-    } else seg.not_covered += charge;
+      if (appealed.has(f2.session.id)) seg.appeal += charge - f2.issued;
+      else seg.not_covered += charge - f2.issued;
+    } else if (appealed.has(f2.session.id)) seg.appeal += charge;
+    else seg.not_covered += charge;
   }
   return seg;
 }
@@ -86928,6 +86946,8 @@ function findingLines(store, findings) {
   return lines;
 }
 function monthRows(store, facts) {
+  const dispute = inDispute(store);
+  const appealed = dispute.appeal;
   const providers = new Map(store.list("providers").map((p) => [p.id, p]));
   const todo = orderedRequests(store);
   const groups = /* @__PURE__ */ new Map();
@@ -86954,7 +86974,24 @@ function monthRows(store, facts) {
     else if (waiting.length > 0) stage = "with_insurer";
     else if (denied.length > 0) stage = "denied";
     else stage = "decided";
-    const label = stage === "partly_submitted" ? `${claimable.length - notFiled.length} of ${claimable.length} submitted` : stage === "decided" && mine.some((f2) => f2.issued > f2.received) ? "Paid, check to confirm" : stage === "decided" && sum(mine.map((f2) => f2.issued)) > 0 ? "Paid" : stage === "decided" ? "Decided, nothing paid" : STAGE_LABEL[stage];
+    const inAppeal = own2.filter((f2) => appealed.has(f2.session.id));
+    const underAppeal = sum(inAppeal.map((f2) => f2.session.charge - f2.issued));
+    const recordsOut = denied.filter((f2) => dispute.records.has(f2.session.id));
+    const stillDenied = denied.length - recordsOut.length;
+    const paidOnes = claimable.filter((f2) => f2.issued > 0 || f2.outcome === "deductible").length;
+    const visits = (n2) => `${n2} ${n2 === 1 ? "visit" : "visits"}`;
+    let label;
+    if (stage === "partly_submitted") label = `${claimable.length - notFiled.length} of ${claimable.length} submitted`;
+    else if (stage === "denied" && paidOnes > 0) {
+      stage = "decided";
+      label = `${paidOnes} of ${claimable.length} paid, ${recordsOut.length ? `${visits(recordsOut.length)} waiting on records you sent` : ""}${recordsOut.length && stillDenied ? ", " : ""}${stillDenied ? `${stillDenied} denied` : ""}`;
+    } else if (stage === "denied" && stillDenied === 0) {
+      stage = "with_insurer";
+      label = "Records sent, waiting on the insurer";
+    } else if (stage === "denied") label = recordsOut.length ? `${stillDenied} denied, ${visits(recordsOut.length)} waiting on records you sent` : STAGE_LABEL.denied;
+    else if (stage === "decided") label = mine.some((f2) => f2.issued > f2.received) ? "Paid, check to confirm" : sum(mine.map((f2) => f2.issued)) > 0 ? "Paid" : "Decided, nothing paid";
+    else label = STAGE_LABEL[stage];
+    if (inAppeal.length > 0 && underAppeal > 0) label = stage === "decided" || stage === "denied" ? `${label}; ${dollars(underAppeal)} under appeal` : `${label}; ${dollars(underAppeal)} under appeal`;
     const responsibility = sum(direct.filter((f2) => f2.line).map((f2) => f2.line.deductible + f2.line.coinsurance + f2.line.not_covered));
     const directCharged = sum(direct.filter((f2) => f2.line).map((f2) => f2.session.charge));
     const sessionIds = new Set(mine.map((f2) => f2.session.id));
@@ -86980,6 +87017,7 @@ function monthRows(store, facts) {
       paid_to_provider: sum(mine.map((f2) => f2.plan_paid - f2.issued)),
       gap: sum(own2.map((f2) => f2.gap_at_issue)),
       denied: sum(own2.map((f2) => f2.denied)),
+      under_appeal: underAppeal,
       in_network_check: direct.some((f2) => f2.line) ? { your_responsibility: responsibility, charged: directCharged, matches: responsibility === directCharged } : null,
       next_step: open2[0]?.what ?? null,
       open_items: open2.length,
@@ -86995,14 +87033,16 @@ function yearView(store, content, reconciliation, year, asOf, label) {
   const providers = store.list("providers");
   const cases = store.list("cases");
   const status = (f2) => f2.session.status;
-  const seg = splitSegments(facts);
+  const dispute = inDispute(store);
+  const seg = splitSegments(facts, dispute.appeal, dispute.records);
+  const appealSent = sum(facts.filter((f2) => !f2.direct_billed && dispute.appeal.has(f2.session.id) && !WAITING.includes(f2.session.status) && !NOT_FILED.includes(f2.session.status)).map((f2) => f2.session.charge - (f2.outcome === "paid" || f2.outcome === "deductible" ? f2.issued : 0)));
   const unconfirmed = sum(facts.filter((f2) => !f2.direct_billed && (f2.outcome === "paid" || f2.outcome === "deductible") && !WAITING.includes(f2.session.status) && !NOT_FILED.includes(f2.session.status) && f2.session.status !== "denied").map((f2) => f2.issued - Math.min(f2.issued, f2.received)));
   const paid = sum(facts.map((f2) => f2.session.charge));
   const gapOpen = sum(gapSummary(store, content, year).map((g2) => g2.not_requested + g2.requested));
   const segments = [
     { key: "reimbursed", label: SEGMENT_LABEL.reimbursed, amount: seg.reimbursed, note: unconfirmed > 0 ? `Paid to you by the insurer. ${dollars(unconfirmed)} of it is in checks you haven't confirmed arrived.` : "Paid to you by the insurer." },
-    { key: "waiting", label: SEGMENT_LABEL.waiting, amount: seg.waiting, note: "Filed and not decided yet." },
-    { key: "appeal", label: SEGMENT_LABEL.appeal, amount: seg.appeal, note: "Denied claims that are being appealed or can still be." },
+    { key: "waiting", label: SEGMENT_LABEL.waiting, amount: seg.waiting, note: "Filed and not decided yet, including visits waiting on records you sent." },
+    { key: "appeal", label: SEGMENT_LABEL.appeal, amount: seg.appeal, note: appealSent > 0 ? `${dollars(appealSent)} is in appeals you have sent and the insurer hasn't decided.${seg.appeal - appealSent > 0 ? ` The other ${dollars(seg.appeal - appealSent)} is denied and can still be appealed.` : ""}` : "Denied claims that can still be appealed." },
     { key: "not_filed", label: SEGMENT_LABEL.not_filed, amount: seg.not_filed, note: "Sessions you paid for that haven't been claimed." },
     { key: "direct_billed", label: SEGMENT_LABEL.direct_billed, amount: seg.direct_billed, note: "What a provider charged you after they started billing the insurer themselves. There is nothing for you to file on these." },
     {
@@ -87031,9 +87071,9 @@ function yearView(store, content, reconciliation, year, asOf, label) {
       discipline: p.discipline,
       paid: sum(mine.map((f2) => f2.session.charge)),
       reimbursed: sum(mine.filter((f2) => !f2.direct_billed).map((f2) => f2.issued)),
-      in_play: sum(mine.filter((f2) => [...WAITING, ...NOT_FILED, "denied"].includes(status(f2))).map((f2) => f2.session.charge)),
+      in_play: ((own2) => own2.waiting + own2.appeal + own2.not_filed)(splitSegments(mine, dispute.appeal, dispute.records)),
       sessions: mine.length,
-      segments: Object.entries(splitSegments(mine)).map(([key, amount]) => ({ key, label: SEGMENT_LABEL[key], amount }))
+      segments: Object.entries(splitSegments(mine, dispute.appeal, dispute.records)).map(([key, amount]) => ({ key, label: SEGMENT_LABEL[key], amount }))
     });
     const hasSuperbill = mine.filter((f2) => f2.session.refs.superbill_lines.length > 0);
     const notClaimable = mine.filter((f2) => f2.session.status === "not_claimable");
@@ -87084,6 +87124,12 @@ function yearView(store, content, reconciliation, year, asOf, label) {
       stateLabel = "Denied";
       notes.push(...uniq(eob2.lines.flatMap((l2) => l2.remark_codes)).map((c2) => remarkInfo(store, content, c2, eob2).meaning).filter((m2) => Boolean(m2)));
     }
+    if (eob2 && (state === "paid" || state === "deductible")) {
+      const turnedDown = eob2.lines.filter((l2) => l2.allowed === 0 && l2.plan_paid === 0).length;
+      if (turnedDown > 0) stateLabel = `${state === "paid" ? "Paid" : "Applied to your deductible"} for ${eob2.lines.length - turnedDown} of ${eob2.lines.length} visits, ${turnedDown} denied`;
+    }
+    if (dispute.recordsClaims.has(claim3.claim_number) && sessions.some((f2) => dispute.records.has(f2.session.id))) stateLabel += "; records sent, waiting on the insurer";
+    if (dispute.appealClaims.has(claim3.claim_number) || sessions.some((f2) => dispute.appeal.has(f2.session.id))) stateLabel += "; under appeal";
     if (eob2 && eob2.version > 1) notes.push(`Reprocessed: this is notice ${eob2.version} for the claim.`);
     const open2 = cases.find((c2) => c2.claim_refs.includes(claim3.claim_number) && !["closed", "won", "lost", "excluded"].includes(c2.status));
     if (open2) notes.push(`Open case: ${open2.title}.`);
