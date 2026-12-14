@@ -132,6 +132,9 @@ says, save it as JSON, and run `claims ingest <root> <file> <json>`.
   plan is `PlanOfCare`, a letter of medical necessity is `LMN`. The first three come from someone
   who isn't one of the family's therapists, and that is fine: `provider_name` is whoever wrote it.
   `claims supporting-docs <root>` lists which of these are on file and which are still needed.
+  A doctor's visit note or letter that is none of these is `DoctorNote`. All of these are filed
+  together in the "Medical records" folder, named by date, kind and who wrote it
+  ("2025-03-14 Diagnosis report - Dr Robin Hale.pdf"), never under Insurer or a therapist's folder.
 - Mark no-show, late-cancel and admin-fee lines with their `kind`. They are costs that can
   never be claimed.
 - A line is a `session` only when it is clearly a therapy visit on a date. A charge that isn't

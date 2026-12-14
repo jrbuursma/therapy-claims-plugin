@@ -83035,7 +83035,7 @@ function runStatus(store) {
 }
 
 // src/version.ts
-var BUILD = true ? "0.2.202612141648" : "dev";
+var BUILD = true ? "0.2.202612141705" : "dev";
 
 // src/content/load.ts
 import { existsSync as existsSync6, readdirSync as readdirSync2, readFileSync as readFileSync5 } from "node:fs";
@@ -83067,6 +83067,7 @@ var DOC_TYPES = [
   "Referral",
   "Diagnosis",
   "HearingTest",
+  "DoctorNote",
   "RecordsPacket",
   "Letter"
 ];
@@ -83918,7 +83919,7 @@ var letterExtraction = external_exports.object({
   decision: external_exports.enum(["upheld", "overturned", "partially_overturned"]).nullable().default(null)
 });
 var clinicalExtraction = external_exports.object({
-  doc_type: external_exports.enum(["PlanOfCare", "Eval", "LMN", "Referral", "Diagnosis", "HearingTest", "Appeal", "RecordsPacket"]),
+  doc_type: external_exports.enum(["PlanOfCare", "Eval", "LMN", "Referral", "Diagnosis", "HearingTest", "DoctorNote", "Appeal", "RecordsPacket"]),
   provider_name: external_exports.string().nullable(),
   patient_name: external_exports.string(),
   issue_date: isoDate,
@@ -84586,6 +84587,8 @@ var FOLDERS = {
   providers: "Providers",
   insurerLetters: join16("Insurer", "Letters - general"),
   insurerEvidence: join16("Insurer", "Evidence"),
+  /** The child's own records, whoever wrote them: diagnosis, doctor's notes and referrals, hearing tests, evaluations, plans of care. */
+  records: "Medical records",
   submissions: "Submissions",
   drafts: "Drafts",
   duplicates: "_duplicates"
@@ -85056,7 +85059,7 @@ function recordFormProposalSent(store, base2, portalId, ack) {
 import { basename as basename2 } from "node:path";
 
 // src/filer/filer.ts
-import { copyFileSync as copyFileSync3, constants, existsSync as existsSync15, renameSync as renameSync3, unlinkSync as unlinkSync3 } from "node:fs";
+import { copyFileSync as copyFileSync3, constants, existsSync as existsSync15, mkdirSync as mkdirSync10, renameSync as renameSync3, unlinkSync as unlinkSync3 } from "node:fs";
 import { basename, extname as extname2, join as join19, relative as relative2 } from "node:path";
 
 // src/filer/naming.ts
@@ -85094,6 +85097,35 @@ function freePath(dir, name) {
   const stem = name.slice(0, name.length - ext.length);
   for (let n2 = 2; existsSync15(candidate); n2++) candidate = join19(dir, `${stem} (${n2})${ext}`);
   return candidate;
+}
+var RECORD_LABELS = {
+  Diagnosis: "Diagnosis report",
+  Referral: "Doctor referral",
+  DoctorNote: "Doctor note",
+  HearingTest: "Hearing test",
+  Eval: "Evaluation",
+  PlanOfCare: "Plan of care",
+  LMN: "Letter of medical necessity"
+};
+function recordFileName(store, c2, ext) {
+  const author = (c2.provider_id ? store.get("providers", c2.provider_id)?.display_name : void 0) ?? c2.extracted?.provider_name ?? "";
+  const clean2 = author.replace(/[^\p{L}\p{N} '-]/gu, " ").replace(/\s+/g, " ").trim();
+  const when = c2.issue_date ?? `${c2.period.slice(0, 4)}-${c2.period.slice(4, 6)}`;
+  return `${when} ${RECORD_LABELS[c2.doc_type]}${clean2 ? ` - ${clean2}` : ""}.${ext.toLowerCase()}`;
+}
+function gatherRecords(store) {
+  const moved = [];
+  for (const doc of store.list("documents")) {
+    if (doc.status !== "filed" || !RECORD_LABELS[doc.doc_type] || doc.path.startsWith(`${FOLDERS.records}/`) || doc.path.startsWith(`${FOLDERS.records}\\`)) continue;
+    const oldPath = join19(store.root, doc.path);
+    if (!existsSync15(oldPath)) continue;
+    const dir = join19(store.root, FOLDERS.records);
+    mkdirSync10(dir, { recursive: true });
+    const newPath = freePath(dir, recordFileName(store, doc, extname2(doc.path).slice(1) || "pdf"));
+    moveNoOverwrite(oldPath, newPath);
+    moved.push(store.patch("documents", doc.id, { path: relative2(store.root, newPath) }, { type: "document.renamed", data: { from: doc.path, to: relative2(store.root, newPath) } }));
+  }
+  return moved;
 }
 function fileDocument(store, sourcePath, text, c2) {
   const root = store.root;
@@ -85137,7 +85169,11 @@ function fileDocument(store, sourcePath, text, c2) {
     { period: c2.period, provider: provider2?.canonical ?? "x", therapy: provider2?.discipline ?? "x", docType: c2.doc_type, seq, claimRef: c2.claim_ref, amount: c2.total },
     extname2(sourcePath).slice(1) || "pdf"
   );
-  const target = join19(dir, name);
+  let target = join19(dir, name);
+  if (RECORD_LABELS[c2.doc_type]) {
+    mkdirSync10(join19(root, FOLDERS.records), { recursive: true });
+    target = freePath(join19(root, FOLDERS.records), recordFileName(store, c2, extname2(sourcePath).slice(1) || "pdf"));
+  }
   moveNoOverwrite(sourcePath, target);
   const record2 = store.upsert(
     "documents",
@@ -85254,7 +85290,7 @@ function names(doc) {
       return { provider: doc.provider_name, patient: doc.patient_name };
   }
 }
-var FAMILY_RECORDS = ["Referral", "Diagnosis", "HearingTest"];
+var FAMILY_RECORDS = ["Referral", "Diagnosis", "HearingTest", "DoctorNote"];
 function classify2(doc) {
   switch (doc.doc_type) {
     case "Invoice":
@@ -85328,7 +85364,7 @@ function ingestDocument(store, path, text, rawExtraction, confidence = 1) {
   if (!provider2 && !familyRecord && (providerRequired || who.provider)) {
     return askParent(store, path, text, `Which therapist is ${basename2(path)} from? It names "${who.provider ?? "no provider"}", which doesn't match exactly one provider on file.`, []);
   }
-  const result = fileDocument(store, path, text, { ...classify2(doc), ...familyRecord && !provider2 ? { evidence: true } : {}, provider_id: provider2?.id ?? null, patient_id: patient.id, extracted: doc, confidence });
+  const result = fileDocument(store, path, text, { ...classify2(doc), provider_id: provider2?.id ?? null, patient_id: patient.id, extracted: doc, confidence });
   if (result.outcome === "filed") {
     store.patch("documents", result.record.id, { arithmetic_ok: true }, { type: "document.extracted" });
   }
@@ -86918,6 +86954,7 @@ function rebuild(store, content, asOf) {
   syncCasesAndRequests(store, content, result, asOf);
   renameSuperbills(store);
   nameByOwnNumber(store);
+  gatherRecords(store);
   store.appendEvent({ actor: "agent", type: "reconcile.completed", data: { as_of: asOf, sessions: work.length, breaks: result.breaks.length } });
   return result;
 }

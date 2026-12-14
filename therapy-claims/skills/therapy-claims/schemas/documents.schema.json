@@ -44,6 +44,7 @@
         "Referral",
         "Diagnosis",
         "HearingTest",
+        "DoctorNote",
         "RecordsPacket",
         "Letter"
       ]
