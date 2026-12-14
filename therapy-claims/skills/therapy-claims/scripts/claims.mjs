@@ -83034,6 +83034,9 @@ function runStatus(store) {
   };
 }
 
+// src/version.ts
+var BUILD = true ? "0.2.202612141648" : "dev";
+
 // src/content/load.ts
 import { existsSync as existsSync6, readdirSync as readdirSync2, readFileSync as readFileSync5 } from "node:fs";
 import { join as join8 } from "node:path";
@@ -86187,12 +86190,12 @@ function waitingOn(store) {
   const out2 = [];
   for (const c2 of store.list("cases")) {
     if (!["sent", "waiting_on_insurer"].includes(c2.status)) continue;
-    out2.push({ what: c2.type === "records" ? c2.title.replace(/^Send records/, "Records sent") : c2.title, on: "insurer", since: c2.sent?.date ?? null });
+    out2.push({ what: c2.type === "records" ? c2.title.replace(/^Send records/, "Records sent") : c2.title, on: "insurer", since: c2.sent?.date ?? null, follow_up: c2.type === "records" });
   }
   const providers = new Map(store.list("providers").map((p) => [p.id, p.display_name]));
   const processing = /* @__PURE__ */ new Map();
   for (const s2 of store.list("sessions")) if (["submitted", "processing"].includes(s2.status)) processing.set(s2.provider_id, (processing.get(s2.provider_id) ?? 0) + 1);
-  for (const [id, n2] of processing) out2.push({ what: `${n2} of ${providers.get(id) ?? id}'s ${n2 === 1 ? "visit is" : "visits are"} with the insurer, not decided yet`, on: "insurer", since: null });
+  for (const [id, n2] of processing) out2.push({ what: `${n2} of ${providers.get(id) ?? id}'s ${n2 === 1 ? "visit is" : "visits are"} with the insurer, not decided yet`, on: "insurer", since: null, follow_up: false });
   return out2;
 }
 
@@ -87043,7 +87046,17 @@ function accumulatorFindings(store, insurerSlug) {
 // src/reconcile/gap.ts
 function gapSummary(store, content, planYear) {
   const facts = sessionFacts(store).filter((f2) => f2.gap_at_issue > 0 && (planYear === null || f2.eob.plan_year === planYear));
-  const cases = store.list("cases").filter((c2) => c2.type === "network_gap");
+  const cases = store.list("cases").filter((c2) => c2.type === "network_gap" || c2.type === "appeal");
+  const statusOf = (claimNumber) => {
+    const found = cases.filter((c2) => c2.claim_refs.includes(claimNumber)).map((c2) => {
+      if (c2.gap_status && c2.gap_status !== "not_requested") return c2.gap_status;
+      if (c2.status === "won") return "granted";
+      if (c2.status === "lost") return "denied";
+      if (c2.status === "excluded") return "excluded";
+      return ["sent", "waiting_on_insurer"].includes(c2.status) || c2.sent ? "requested" : "not_requested";
+    });
+    return ["granted", "denied", "requested", "excluded"].find((s2) => found.includes(s2)) ?? "not_requested";
+  };
   const providers = store.list("providers");
   const rows = [];
   for (const provider2 of providers) {
@@ -87052,7 +87065,7 @@ function gapSummary(store, content, planYear) {
     const row = { provider_id: provider2.id, provider: provider2.display_name, underpaid: 0, not_requested: 0, requested: 0, granted: 0, denied: 0, excluded: 0, next_deadline: null, expected_cash: 0, claims: uniq(mine.map((f2) => f2.claim.claim_number)).sort() };
     const open2 = [];
     for (const f2 of mine) {
-      const status = cases.find((c2) => c2.claim_refs.includes(f2.claim.claim_number))?.gap_status ?? "not_requested";
+      const status = statusOf(f2.claim.claim_number);
       row.underpaid += f2.gap_at_issue;
       row[status] += f2.gap_at_issue;
       if (status === "not_requested") open2.push(f2);
@@ -87560,6 +87573,7 @@ function buildDashboardData(store, content, reconciliation) {
   const currentYear = asOf.slice(0, 4);
   return {
     generated_at: store.now(),
+    tool_version: BUILD,
     as_of: asOf,
     child: household2.patients.map((p) => p.name.split(" ")[0]).join(" & "),
     insurer: household2.insurers[0]?.name ?? "",
@@ -87568,7 +87582,7 @@ function buildDashboardData(store, content, reconciliation) {
     years: views,
     todo: orderedRequests(store, asOf).map((r2) => ({ ...todoItem(store, r2), urgent: Boolean(r2.due && daysBetween(asOf, r2.due) <= 30), overdue: Boolean(r2.due && r2.due < asOf) })),
     waiting: waitingOn(store),
-    snoozed: store.list("requests_to_parent").filter((r2) => r2.status === "open" && r2.snoozed_until && r2.snoozed_until > asOf).map((r2) => ({ what: r2.what, until: r2.snoozed_until })),
+    snoozed: store.list("requests_to_parent").filter((r2) => r2.status === "open" && r2.snoozed_until && r2.snoozed_until > asOf).map((r2) => ({ what: r2.what, until: r2.snoozed_until, asked: r2.kind === "ask_provider" || r2.id.startsWith("req_support_") })),
     glossary: [
       { term: "Superbill", meaning: "The itemized statement your therapist gives you so you can claim reimbursement yourself." },
       { term: "EOB", meaning: "Explanation of Benefits: the insurer's notice of how it processed a claim." },
@@ -87765,7 +87779,7 @@ function readGate() {
 var workspaceAt = (root) => root && existsSync17(join21(resolve(root), ".claims", "config.json")) ? new Store(resolve(root)) : null;
 var UNGATED = /* @__PURE__ */ new Set(["init", "where", "sign-in", "access"]);
 var FREE = /* @__PURE__ */ new Set([
-  ...["text", "ingest", "portal-details", "claims-list", "appeals-list", "setup-family", "supporting-docs", "household", "provider", "portal", "served"],
+  ...["text", "ingest", "portal-details", "claims-list", "appeals-list", "version", "setup-family", "supporting-docs", "household", "provider", "portal", "served"],
   ...["run-start", "run-status", "run-finish", "portal-pause", "portal-resume", "portal-done", "portal-recipe"],
   ...["collect-plan", "collect-approve", "collect-save", "collect-pending", "collect-pickup", "collect-downloaded", "download-methods", "download-method"],
   ...["discover-draft", "discover-confirm", "discover-share", "redact-report", "redact-recipe", "plan-booklet"]
@@ -87892,6 +87906,10 @@ async function main() {
         account_details: found?.account_details ?? null,
         say: found?.account_details ? "Follow navigate, read what look_for lists, and heed the note. Read only." : "No directions for this portal. Look around read-only for an ID card, profile, coverage or family page. Change nothing."
       });
+      break;
+    }
+    case "version": {
+      out({ version: BUILD, running_from: here });
       break;
     }
     case "where": {
@@ -88321,7 +88339,7 @@ ${page}`));
     }
   }
 }
-var REFRESHES = /* @__PURE__ */ new Set(["todo-item", "start-date", "case-sent", "case-approve", "import-case", "appeals-list", "claims-list", "prior-submission", "paid", "other-charges", "check-received", "plan-rules", "setup-family", "supporting-docs", "household", "provider", "submit-confirm"]);
+var REFRESHES = /* @__PURE__ */ new Set(["todo-item", "start-date", "case-sent", "case-approve", "import-case", "appeals-list", "claims-list", "prior-submission", "paid", "other-charges", "check-received", "plan-rules", "version", "setup-family", "supporting-docs", "household", "provider", "submit-confirm"]);
 main().catch((error62) => {
   if (error62 instanceof AccessError || error62 instanceof SealedContentError) {
     console.error(error62.message);

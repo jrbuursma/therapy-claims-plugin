@@ -77,6 +77,14 @@ met; say so when a month doesn't follow that.
   everywhere else. These are the only way to write to `.claims/`. Never edit files in
   `.claims/` by hand. Run with no command to list them. They need Node 20 or newer; if `node`
   isn't found, tell the parent that in one line and stop.
+- **Always run the tools from the plugin itself**, at the path above. Never save a copy of the
+  tools into the family's folder (or anywhere that outlives this chat) and run the copy: a copy
+  goes stale, and then the parent's plugin updates silently stop working. If commands run
+  somewhere that can't reach the plugin folder, make a fresh copy from the plugin at the start
+  of every session, in a temporary place outside the family's folder, and never reuse one from
+  an earlier session. If you find an old copy in the family's folder (for example a
+  `.claims-tool` folder), don't use it; tell the parent it can be deleted. `claims version`
+  says which build is running and from where; the dashboard's last line shows the same.
 - **Access:** some copies of this tool have a free part and a part that needs the family's
   access code (`claims access` says whether this one does, and which is which). Without a code,
   finding, downloading, naming and filing documents still works. The tracker and dashboard,
