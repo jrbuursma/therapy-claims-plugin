@@ -221,6 +221,8 @@ Record what the parent says with the tool, never by editing data, then run `clai
   ask roughly when and how, then
   `claims case-sent <root> <case id> --sent-by parent --date <date> --channel <fax|mail|portal>`.
   Their word is enough; never ask for proof, and never look through their fax or email to check.
+- **"Let's clear my list" / "To do item N: ..."** Follow `/claims-todo`: one item at a time,
+  the item's own answers as buttons, "Not now" and "Doesn't apply" always available.
 - **"What do you need from me?"** `claims todo <root>`: most urgent first, with the money at
   stake. A to-do that asks a therapist for something (a missing superbill, a corrected one)
   comes with a ready message: `claims message <root> <to-do id>`. Show it; the parent sends it.

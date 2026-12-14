@@ -83351,7 +83351,11 @@ var requestToParent = external_exports.object({
   due: isoDate.nullable(),
   priority: external_exports.number().int(),
   kind: external_exports.enum(["sign_in", "ask_provider", "drop_document", "approve", "confirm_check", "needs_your_eyes", "call", "other"]),
-  status: external_exports.enum(["open", "done", "dismissed"])
+  status: external_exports.enum(["open", "done", "dismissed"]),
+  /** "Not now": hidden from the list until this date. */
+  snoozed_until: isoDate.optional(),
+  /** The parent's reason when they said an item doesn't apply. */
+  parent_note: external_exports.string().optional()
 });
 var config2 = external_exports.object({
   ...base,
@@ -85982,7 +85986,7 @@ function syncCasesAndRequests(store, content, result, asOf) {
   const wanted = new Set(requests.map((r2) => r2.id));
   for (const r2 of requests) {
     const existing2 = store.get("requests_to_parent", r2.id);
-    store.upsert("requests_to_parent", { ...r2, status: existing2 && existing2.status !== "open" ? existing2.status : "open" });
+    store.upsert("requests_to_parent", { ...r2, status: existing2 && existing2.status !== "open" ? existing2.status : "open", ...existing2?.snoozed_until ? { snoozed_until: existing2.snoozed_until } : {}, ...existing2?.parent_note ? { parent_note: existing2.parent_note } : {} });
   }
   for (const existing2 of store.list("requests_to_parent")) {
     const derived2 = /^req_(b\d\d|case|unmatched|other_charges)_/.test(existing2.id);
@@ -85991,8 +85995,92 @@ function syncCasesAndRequests(store, content, result, asOf) {
     }
   }
 }
-function orderedRequests(store) {
-  return store.list("requests_to_parent").filter((r2) => r2.status === "open").sort((a2, b2) => a2.priority - b2.priority || (a2.due ?? "9999").localeCompare(b2.due ?? "9999") || b2.amount_at_stake - a2.amount_at_stake || a2.id.localeCompare(b2.id));
+function answerRequest(store, id, answer, options) {
+  const r2 = store.must("requests_to_parent", id);
+  const { snoozed_until: _s2, ...rest } = structuredClone(r2);
+  const until = new Date(Date.parse(`${options.today}T00:00:00Z`) + (options.days ?? 14) * 864e5).toISOString().slice(0, 10);
+  const next = answer === "not-now" ? { ...rest, status: "open", snoozed_until: until } : answer === "reopen" ? { ...rest, status: "open" } : { ...rest, status: answer === "done" ? "done" : "dismissed", ...options.note ? { parent_note: options.note } : {} };
+  return store.upsert("requests_to_parent", next, { actor: "parent", type: `request.${answer}` });
+}
+function orderedRequests(store, asOf = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)) {
+  return store.list("requests_to_parent").filter((r2) => r2.status === "open" && !(r2.snoozed_until && r2.snoozed_until > asOf)).sort((a2, b2) => a2.priority - b2.priority || (a2.due ?? "9999").localeCompare(b2.due ?? "9999") || b2.amount_at_stake - a2.amount_at_stake || a2.id.localeCompare(b2.id));
+}
+
+// src/views/todo.ts
+var LATER = { says: "Not now", then: "claims todo-item <root> <id> --answer not-now (hides it for 14 days; --days N for another length)" };
+var NEVER2 = { says: "Doesn't apply", then: 'Ask why in one line, then claims todo-item <root> <id> --answer doesnt-apply --note "<their reason>"' };
+function todoItem(store, r2) {
+  const caseId = r2.linked.case_id;
+  const kase = caseId ? store.get("cases", caseId) : void 0;
+  const session2 = r2.linked.session_ids.map((id) => store.get("sessions", id)).find(Boolean);
+  const month = session2 ? session2.service_date.slice(0, 7).replace("-", "") : "YYYYMM";
+  const provider2 = session2?.provider_id ?? kase?.provider_id ?? "<provider id>";
+  let group = "your_answer";
+  let answers = [];
+  if (r2.id.startsWith("req_b01_")) {
+    answers = [
+      { says: "I paid it", then: `claims paid <root> --provider ${provider2} --period ${month}` },
+      { says: "I still owe it", then: "Nothing to run. Say it stays on the list until it is paid, and offer Not now." }
+    ];
+  } else if (r2.kind === "ask_provider") {
+    group = "claude_can";
+    answers = [
+      { says: "Write the note to the therapist", then: `claims message <root> ${r2.id}. Show the note; the parent sends it themselves. Then claims todo-item <root> ${r2.id} --answer not-now --days 14 so it comes back if nothing arrives.` },
+      { says: "I already asked them", then: `claims todo-item <root> ${r2.id} --answer not-now --days 14` },
+      { says: "I have the document", then: 'Ask them to drop it in "Docs to file", then file it (/claims-file) and reconcile.' }
+    ];
+  } else if (r2.id === "req_b04_batch") {
+    group = "claude_can";
+    answers = [
+      { says: "File them now", then: "Follow /claims-submit: show what would be filed, and file only what the parent approves." },
+      { says: "I already filed these", then: "Ask which therapist and months and roughly when, then claims prior-submission <root> --provider <id> --period YYYYMM --date <date> for each." }
+    ];
+  } else if (r2.kind === "confirm_check") {
+    answers = [
+      { says: "It arrived", then: "Ask roughly when, then claims check-received <root> --amount <amount> --received <date>" },
+      { says: "It hasn't come", then: "Say when the tool will suggest a call to the insurer about it, and offer Not now." }
+    ];
+  } else if (kase && kase.type === "records") {
+    group = "claude_can";
+    answers = [
+      { says: "Build the records packet", then: `Follow /claims-case for ${kase.id}: gather what is on file, list what is missing, draft the cover sheet. Nothing is sent without the parent's yes.` },
+      { says: "I already sent the records", then: `Ask roughly when and how, then claims case-sent <root> ${kase.id} --sent-by parent --date <date> --channel <fax|mail|portal>` }
+    ];
+  } else if (kase && r2.kind === "call") {
+    answers = [
+      { says: "Give me what to say on the call", then: `claims case <root> ${kase.id}: read out the number to call, what to ask and what to have in hand.` },
+      { says: "I already called", then: `Ask when and what they were told, then claims case-sent <root> ${kase.id} --sent-by parent --date <date> --channel call` }
+    ];
+  } else if (kase) {
+    group = "claude_can";
+    answers = [
+      { says: r2.kind === "approve" ? "Show me the draft" : "Draft it for me", then: `Follow /claims-case for ${kase.id}. Nothing is sent without the parent's yes.` },
+      { says: "I already sent this", then: `Ask roughly when and how, then claims case-sent <root> ${kase.id} --sent-by parent --date <date> --channel <fax|mail|portal>` }
+    ];
+  } else if (r2.id.startsWith("req_other_charges_")) {
+    answers = [
+      { says: "Leave them out", then: `claims other-charges <root> --provider ${provider2} --decision leave-out` },
+      { says: "Count them", then: `claims other-charges <root> --provider ${provider2} --decision count` }
+    ];
+  } else {
+    answers = [
+      { says: "Explain this one", then: "Say in plain words what the documents show and what would settle it. Then ask what they know about it, and record that the way the main skill describes (a filing, a payment, a corrected date)." },
+      { says: "It's fine as it is", then: `claims todo-item <root> ${r2.id} --answer doesnt-apply --note "<their words>"` }
+    ];
+  }
+  return { id: r2.id, group, what: r2.what, why: r2.why, where: r2.where, amount: r2.amount_at_stake, due: r2.due, kind: r2.kind, say: `Work on this To do item: ${r2.what}`, answers: [...answers, LATER, NEVER2] };
+}
+function waitingOn(store) {
+  const out2 = [];
+  for (const c2 of store.list("cases")) {
+    if (!["sent", "waiting_on_insurer"].includes(c2.status)) continue;
+    out2.push({ what: c2.type === "records" ? c2.title.replace(/^Send records/, "Records sent") : c2.title, on: "insurer", since: c2.sent?.date ?? null });
+  }
+  const providers = new Map(store.list("providers").map((p) => [p.id, p.display_name]));
+  const processing = /* @__PURE__ */ new Map();
+  for (const s2 of store.list("sessions")) if (["submitted", "processing"].includes(s2.status)) processing.set(s2.provider_id, (processing.get(s2.provider_id) ?? 0) + 1);
+  for (const [id, n2] of processing) out2.push({ what: `${n2} of ${providers.get(id) ?? id}'s ${n2 === 1 ? "visit is" : "visits are"} with the insurer, not decided yet`, on: "insurer", since: null });
+  return out2;
 }
 
 // src/reconcile/surprises.ts
@@ -86984,11 +87072,11 @@ function findingLines(store, findings) {
   }
   return lines;
 }
-function monthRows(store, facts) {
+function monthRows(store, facts, asOf) {
   const dispute = inDispute(store);
   const appealed = dispute.appeal;
   const providers = new Map(store.list("providers").map((p) => [p.id, p]));
-  const todo = orderedRequests(store);
+  const todo = orderedRequests(store, asOf);
   const groups = /* @__PURE__ */ new Map();
   for (const f2 of facts) {
     const key = `${f2.session.service_date.slice(0, 7)}|${f2.session.provider_id}`;
@@ -87324,7 +87412,7 @@ function yearView(store, content, reconciliation, year, asOf, label) {
       assumed: checks.filter((c2) => c2.status === "assumed").map((c2) => ({ issued: c2.payment_date, amount: c2.expected_amount, covers: covers(c2.payment_ids) }))
     },
     gap: gapSummary(store, content, year),
-    months: monthRows(store, facts),
+    months: monthRows(store, facts, asOf),
     set_aside: otherCharges(store).filter((o2) => o2.decision !== "counted" && inYear(o2.session.service_date)).map((o2) => ({ provider: providers.find((p) => p.id === o2.session.provider_id)?.display_name ?? o2.session.provider_id, date: o2.session.service_date, amount: o2.session.charge, decision: o2.decision })).sort((a2, b2) => a2.date.localeCompare(b2.date)),
     before_start: earlierServices(store),
     providers: providerRows.sort((a2, b2) => b2.paid - a2.paid),
@@ -87359,17 +87447,9 @@ function buildDashboardData(store, content, reconciliation) {
     plan: household2.insurers[0]?.plan_name ?? "",
     default_year: years.includes(currentYear) ? currentYear : years.at(-1) ?? "all",
     years: views,
-    todo: orderedRequests(store).map((r2) => ({
-      id: r2.id,
-      what: r2.what,
-      why: r2.why,
-      where: r2.where,
-      amount: r2.amount_at_stake,
-      due: r2.due,
-      kind: r2.kind,
-      urgent: Boolean(r2.due && daysBetween(asOf, r2.due) <= 30),
-      overdue: Boolean(r2.due && r2.due < asOf)
-    })),
+    todo: orderedRequests(store, asOf).map((r2) => ({ ...todoItem(store, r2), urgent: Boolean(r2.due && daysBetween(asOf, r2.due) <= 30), overdue: Boolean(r2.due && r2.due < asOf) })),
+    waiting: waitingOn(store),
+    snoozed: store.list("requests_to_parent").filter((r2) => r2.status === "open" && r2.snoozed_until && r2.snoozed_until > asOf).map((r2) => ({ what: r2.what, until: r2.snoozed_until })),
     glossary: [
       { term: "Superbill", meaning: "The itemized statement your therapist gives you so you can claim reimbursement yourself." },
       { term: "EOB", meaning: "Explanation of Benefits: the insurer's notice of how it processed a claim." },
@@ -87482,6 +87562,8 @@ claims import-case <root> <case.json>   (claims import-case --example prints the
 claims prior-submission <root> --provider <id> --period YYYYMM --date YYYY-MM-DD [--confirmation N]
 claims paid <root> --provider <id> --period YYYYMM [--date YYYY-MM-DD]
 claims surprises <root> [--as-of YYYY-MM-DD]
+claims todo <root>   (the To do list, each item with its answers)
+claims todo-item <root> <item id> --answer not-now|doesnt-apply|done|reopen [--days N] [--note "..."]
 claims start-date <root> [--from YYYY-MM-DD | --leave yes]   (the tracker's start date; shows what the insurer has from before it)
 claims other-charges <root> [--provider <id>] [--decision leave-out|count] [--set-aside <session id>[,<session id>]]
 claims cases <root>
@@ -88077,7 +88159,15 @@ ${page}`));
     }
     case "todo": {
       const store = openStore(positional[0]);
-      out(orderedRequests(store).map((r2) => ({ id: r2.id, message_ready: r2.kind === "ask_provider", what: r2.what, why: r2.why, where: r2.where, at_stake: dollars(r2.amount_at_stake), due: r2.due })));
+      out(orderedRequests(store, today()).map((r2) => ({ ...todoItem(store, r2), at_stake: dollars(r2.amount_at_stake), message_ready: r2.kind === "ask_provider" })));
+      break;
+    }
+    case "todo-item": {
+      const store = openStore(positional[0]);
+      const answer = flags.answer;
+      if (!["not-now", "doesnt-apply", "done", "reopen"].includes(answer)) throw new Error("Give --answer not-now, doesnt-apply, done or reopen.");
+      const r2 = answerRequest(store, positional[1] ?? "", answer, { today: today(), days: flags.days ? Number(flags.days) : void 0, note: flags.note });
+      out({ id: r2.id, status: r2.status, hidden_until: r2.snoozed_until ?? null, left: orderedRequests(store, today()).length });
       break;
     }
     default:
@@ -88095,7 +88185,7 @@ ${page}`));
     }
   }
 }
-var REFRESHES = /* @__PURE__ */ new Set(["start-date", "case-sent", "case-approve", "import-case", "appeals-list", "claims-list", "prior-submission", "paid", "other-charges", "check-received", "plan-rules", "setup-family", "household", "provider", "submit-confirm"]);
+var REFRESHES = /* @__PURE__ */ new Set(["todo-item", "start-date", "case-sent", "case-approve", "import-case", "appeals-list", "claims-list", "prior-submission", "paid", "other-charges", "check-received", "plan-rules", "setup-family", "household", "provider", "submit-confirm"]);
 main().catch((error62) => {
   if (error62 instanceof AccessError || error62 instanceof SealedContentError) {
     console.error(error62.message);
