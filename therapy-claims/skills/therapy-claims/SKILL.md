@@ -213,6 +213,10 @@ Record what the parent says with the tool, never by editing data, then run `clai
   a decision (a case sent, an appeal imported, a payment, a filing the parent tells you about)
   rebuilds it. After such a change, say the dashboard is updated and ask them to reload the page
   if it is open; never tell them to run another command to see the change.
+- **"Go back further" / "What about last year?"** The tracker starts on a date the parent
+  chose. `claims start-date <root>` shows it and what the insurer has from before it;
+  `--from <date>` moves it earlier (then collect again from every portal and reconcile);
+  `--leave yes` records that they want older services left as they are. Their choice, always.
 - **"I already sent those records."** For a records request the tool already lists:
   ask roughly when and how, then
   `claims case-sent <root> <case id> --sent-by parent --date <date> --channel <fax|mail|portal>`.

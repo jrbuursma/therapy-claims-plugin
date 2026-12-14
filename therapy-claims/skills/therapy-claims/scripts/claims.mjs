@@ -61986,6 +61986,28 @@ function billedDirectlyOn(since, providerId, serviceDate) {
   const first = since.get(`${providerId}|${serviceDate.slice(0, 4)}`);
   return first !== void 0 && serviceDate >= first;
 }
+function earlierServices(store) {
+  const config3 = store.singleton("config");
+  const start = config3?.audit_start ?? "";
+  const providers = new Map(store.list("providers").map((p) => [p.id, p.display_name]));
+  const paidToProvider = new Set(store.list("eobs").filter((e2) => e2.is_current && e2.payee === "provider").map((e2) => e2.claim_number));
+  const rows = /* @__PURE__ */ new Map();
+  for (const c2 of store.list("claims")) {
+    if (paidToProvider.has(c2.claim_number)) continue;
+    for (const l2 of c2.lines) {
+      if (l2.session_id || l2.service_date >= start) continue;
+      const key = c2.provider_id ?? c2.provider_name_as_insurer;
+      const row = rows.get(key) ?? { provider_id: c2.provider_id, provider: (c2.provider_id ? providers.get(c2.provider_id) : null) ?? (c2.provider_name_as_insurer.trim() || "A provider the insurer didn't name"), claims: 0, services: 0, from: l2.service_date, to: l2.service_date, numbers: /* @__PURE__ */ new Set() };
+      row.numbers.add(c2.claim_number);
+      row.claims = row.numbers.size;
+      row.services += 1;
+      if (l2.service_date < row.from) row.from = l2.service_date;
+      if (l2.service_date > row.to) row.to = l2.service_date;
+      rows.set(key, row);
+    }
+  }
+  return { start, decision: config3?.earlier_services ? "leave" : "undecided", rows: [...rows.values()].map(({ numbers: _n2, ...row }) => row).sort((a2, b2) => a2.provider.localeCompare(b2.provider)) };
+}
 function otherCharges(store) {
   return store.list("sessions").filter((s2) => s2.kind === "other_charge").map((session2) => ({ session: session2, decision: !session2.status_override ? "undecided" : session2.status_override.status === "excluded" ? "left_out" : "counted" }));
 }
@@ -83336,6 +83358,8 @@ var config2 = external_exports.object({
   schema_version: external_exports.number().int(),
   workspace_root: external_exports.string(),
   audit_start: isoDate,
+  /** The parent's answer about services the insurer shows from before `audit_start`: leave them out. Cleared when the start date moves. */
+  earlier_services: external_exports.object({ decision: external_exports.literal("leave"), date: isoDate }).optional(),
   follow_up_days: external_exports.number().int().default(14),
   claim_inquiry_days: external_exports.number().int().default(30),
   submission_visible_days: external_exports.number().int().default(21),
@@ -86096,6 +86120,20 @@ function surprises(store, asOf) {
       ]
     });
   }
+  const earlier = earlierServices(store);
+  if (earlier.rows.length && earlier.decision === "undecided") {
+    const first = earlier.rows.map((r2) => r2.from).sort()[0];
+    out2.push({
+      kind: "before_start",
+      provider_id: null,
+      found: `Your tracker starts on ${shortDate(earlier.start)} (${earlier.start.slice(0, 4)}). The insurer also shows services from before that date, which I haven't collected paperwork for: ${earlier.rows.map((r2) => `${r2.provider}, ${r2.services} ${r2.services === 1 ? "service" : "services"} on ${r2.claims} ${r2.claims === 1 ? "claim" : "claims"} (${r2.from.slice(0, 7)}${r2.to.slice(0, 7) === r2.from.slice(0, 7) ? "" : ` to ${r2.to.slice(0, 7)}`})`).join("; ")}. They are not in any total.`,
+      ask: "Go back further and find the paperwork for those, or leave them as they are?",
+      answers: [
+        { says: `Go back to ${first.slice(0, 7)}`, then: `claims start-date <root> --from ${first.slice(0, 7)}-01, then collect again from each therapist's portal and the insurer's (documents before the old start date were skipped), then reconcile. Any other date the parent names works the same way.` },
+        { says: "Leave them as they are", then: "claims start-date <root> --leave yes. They stay flagged on the dashboard as before the start date, out of every total, and aren't asked about again." }
+      ]
+    });
+  }
   return out2;
 }
 
@@ -87288,6 +87326,7 @@ function yearView(store, content, reconciliation, year, asOf, label) {
     gap: gapSummary(store, content, year),
     months: monthRows(store, facts),
     set_aside: otherCharges(store).filter((o2) => o2.decision !== "counted" && inYear(o2.session.service_date)).map((o2) => ({ provider: providers.find((p) => p.id === o2.session.provider_id)?.display_name ?? o2.session.provider_id, date: o2.session.service_date, amount: o2.session.charge, decision: o2.decision })).sort((a2, b2) => a2.date.localeCompare(b2.date)),
+    before_start: earlierServices(store),
     providers: providerRows.sort((a2, b2) => b2.paid - a2.paid),
     paperwork,
     claims: claimRows,
@@ -87443,6 +87482,7 @@ claims import-case <root> <case.json>   (claims import-case --example prints the
 claims prior-submission <root> --provider <id> --period YYYYMM --date YYYY-MM-DD [--confirmation N]
 claims paid <root> --provider <id> --period YYYYMM [--date YYYY-MM-DD]
 claims surprises <root> [--as-of YYYY-MM-DD]
+claims start-date <root> [--from YYYY-MM-DD | --leave yes]   (the tracker's start date; shows what the insurer has from before it)
 claims other-charges <root> [--provider <id>] [--decision leave-out|count] [--set-aside <session id>[,<session id>]]
 claims cases <root>
 claims case <root> <case id> [--as-of YYYY-MM-DD]
@@ -87703,6 +87743,19 @@ async function main() {
       }
       const store = openStore(positional[0]);
       out(importCase(store, JSON.parse(readFileSync14(resolve(positional[1] ?? ""), "utf8"))).id);
+      break;
+    }
+    case "start-date": {
+      const store = openStore(positional[0]);
+      const config3 = store.singleton("config");
+      if (flags.from) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(flags.from)) throw new Error("Give --from as YYYY-MM-DD.");
+        const { earlier_services: _old, ...rest2 } = structuredClone(config3);
+        store.setSingleton("config", { ...rest2, audit_start: flags.from, source: ["parent_statement:start-date"] }, { actor: "parent", type: "config.start_date" });
+      } else if (flags.leave !== void 0) {
+        store.setSingleton("config", { ...structuredClone(config3), earlier_services: { decision: "leave", date: today() } }, { actor: "parent", type: "config.earlier_services" });
+      }
+      out({ ...earlierServices(store), next: flags.from ? "Collect again from every portal: documents dated before the old start date were skipped. Then claims reconcile." : void 0 });
       break;
     }
     case "other-charges": {
@@ -88042,7 +88095,7 @@ ${page}`));
     }
   }
 }
-var REFRESHES = /* @__PURE__ */ new Set(["case-sent", "case-approve", "import-case", "appeals-list", "claims-list", "prior-submission", "paid", "other-charges", "check-received", "plan-rules", "setup-family", "household", "provider", "submit-confirm"]);
+var REFRESHES = /* @__PURE__ */ new Set(["start-date", "case-sent", "case-approve", "import-case", "appeals-list", "claims-list", "prior-submission", "paid", "other-charges", "check-received", "plan-rules", "setup-family", "household", "provider", "submit-confirm"]);
 main().catch((error62) => {
   if (error62 instanceof AccessError || error62 instanceof SealedContentError) {
     console.error(error62.message);
