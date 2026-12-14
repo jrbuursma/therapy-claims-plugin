@@ -118,6 +118,12 @@ says, save it as JSON, and run `claims ingest <root> <file> <json>`.
 
 - Money is integer cents. Dates are `YYYY-MM-DD`, read from the document line. Never infer a
   date or year from a file name.
+- Supporting documents use the `Clinical` schema: a diagnostic evaluation that names the child's
+  diagnosis is `Diagnosis`, a doctor's referral, order or prescription for therapy is `Referral`,
+  a hearing test is `HearingTest`, a therapist's evaluation is `Eval`, a plan of care or treatment
+  plan is `PlanOfCare`, a letter of medical necessity is `LMN`. The first three come from someone
+  who isn't one of the family's therapists, and that is fine: `provider_name` is whoever wrote it.
+  `claims supporting-docs <root>` lists which of these are on file and which are still needed.
 - Mark no-show, late-cancel and admin-fee lines with their `kind`. They are costs that can
   never be claimed.
 - A line is a `session` only when it is clearly a therapy visit on a date. A charge that isn't

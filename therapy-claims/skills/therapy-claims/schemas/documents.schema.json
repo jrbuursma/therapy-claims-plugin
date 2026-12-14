@@ -42,6 +42,8 @@
         "PlanOfCare",
         "Eval",
         "Referral",
+        "Diagnosis",
+        "HearingTest",
         "RecordsPacket",
         "Letter"
       ]

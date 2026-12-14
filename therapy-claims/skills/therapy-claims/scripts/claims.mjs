@@ -61845,7 +61845,7 @@ function median(values) {
   return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
 }
 function shortDate(date6) {
-  return `${Number(date6.slice(5, 7))}/${Number(date6.slice(8, 10))}`;
+  return `${Number(date6.slice(5, 7))}/${Number(date6.slice(8, 10))}/${date6.slice(2, 4)}`;
 }
 var MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 function monthName(ym) {
@@ -61967,6 +61967,57 @@ function addEvidence(store, caseId, evidence) {
 // src/cases/draft.ts
 import { mkdirSync as mkdirSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { join as join4 } from "node:path";
+
+// src/reconcile/supporting.ts
+var slug = (s2) => s2.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+function monthsBefore(date6, months) {
+  const d2 = /* @__PURE__ */ new Date(`${date6}T00:00:00Z`);
+  d2.setUTCMonth(d2.getUTCMonth() - months);
+  return d2.toISOString().slice(0, 10);
+}
+function supportingDocs(store, list, asOf) {
+  const household2 = store.singleton("household");
+  if (!household2) return [];
+  const providers = new Map(store.list("providers").map((p) => [p.id, p]));
+  const visits = store.list("sessions").filter((s2) => s2.kind !== "other_charge" && s2.kind !== "admin_fee");
+  const filed = store.list("documents").filter((d2) => d2.status === "filed");
+  const rows = [];
+  for (const patient of household2.patients) {
+    const seen = uniq(visits.filter((s2) => s2.patient_id === patient.id).map((s2) => s2.provider_id));
+    const theirs = (seen.length || household2.patients.length > 1 ? seen : [...providers.keys()]).filter((id) => providers.has(id)).sort();
+    if (theirs.length === 0 && household2.patients.length > 1) continue;
+    const disciplines = uniq(theirs.map((id) => providers.get(id).discipline));
+    const state = (docTypes, providerId, currentMonths) => {
+      const have = filed.filter((d2) => docTypes.includes(d2.doc_type) && (!d2.patient_id || d2.patient_id === patient.id) && (providerId === null || d2.provider_id === providerId)).sort((a2, b2) => (a2.issue_date ?? "").localeCompare(b2.issue_date ?? ""));
+      const newest = have.at(-1);
+      if (!newest) return { status: "missing", dated: null };
+      const covers = newest.extracted?.period_end;
+      const current = !currentMonths || covers && covers >= asOf || (newest.issue_date ?? "") >= monthsBefore(asOf, currentMonths);
+      return { status: current ? "on_file" : "out_of_date", dated: newest.issue_date ?? null };
+    };
+    for (const item of list.items) {
+      if (item.disciplines && !item.disciplines.some((d2) => disciplines.includes(d2))) continue;
+      const common = { item: item.id, label: item.label, patient_id: patient.id, patient_name: patient.name, ask_for: item.ask_for, why: item.why, optional: item.optional };
+      if (item.scope === "child") {
+        rows.push({ ...common, provider_id: null, from: item.who ?? "whoever wrote it", ...state(item.doc_types, null, item.current_months) });
+      } else {
+        for (const id of theirs) rows.push({ ...common, provider_id: id, from: providers.get(id).display_name, ...state(item.doc_types, id, item.current_months) });
+      }
+    }
+  }
+  return rows;
+}
+function supportingGaps(store, list, asOf) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const row of supportingDocs(store, list, asOf)) {
+    if (row.optional || row.status === "on_file") continue;
+    const id = row.provider_id ? `req_support_from_${slug(row.provider_id)}_${slug(row.patient_id)}` : `req_support_${slug(row.item)}_${slug(row.patient_id)}`;
+    const group = groups.get(id) ?? { request_id: id, patient_id: row.patient_id, provider_id: row.provider_id, from: row.from, rows: [] };
+    group.rows.push(row);
+    groups.set(id, group);
+  }
+  return [...groups.values()];
+}
 
 // src/reconcile/facts.ts
 function directBillingSince(store) {
@@ -62465,6 +62516,18 @@ async function draftCase(store, content, caseId, asOf) {
 function draftProviderRequest(store, content, requestId3, asOf) {
   const request = store.must("requests_to_parent", requestId3);
   if (request.kind !== "ask_provider") return { outcome: "refused", reason: "This item isn't a request to a provider." };
+  if (request.id.startsWith("req_support_")) {
+    const gap = supportingGaps(store, content.supporting, asOf).find((g2) => g2.request_id === request.id);
+    if (!gap?.provider_id) return { outcome: "refused", reason: "Everything this item asked for is on file now." };
+    const rendered2 = renderTemplate(template(content, "provider-supporting-records-request"), {
+      ...commonValues(store, content, asOf, gap.patient_id),
+      provider_first_name: store.must("providers", gap.provider_id).display_name.split(" ")[0],
+      missing_list: bullets(gap.rows.map((row) => `${row.label}: ${row.ask_for}`))
+    });
+    const path2 = writeText(store, join4("Drafts", "messages"), `${asOf.replace(/-/g, "")}_${request.id.replace(/^req_/, "")}.md`, rendered2);
+    store.appendEvent({ actor: "agent", type: "draft.written", collection: "requests_to_parent", record_id: request.id, data: { path: path2, template: "provider-supporting-records-request" } });
+    return { outcome: "drafted", path: path2 };
+  }
   const sessions = request.linked.session_ids.map((id) => store.must("sessions", id)).sort((a2, b2) => a2.service_date.localeCompare(b2.service_date));
   const first = sessions[0];
   if (!first) return { outcome: "refused", reason: "No sessions are linked to this item." };
@@ -82999,6 +83062,8 @@ var DOC_TYPES = [
   "PlanOfCare",
   "Eval",
   "Referral",
+  "Diagnosis",
+  "HearingTest",
   "RecordsPacket",
   "Letter"
 ];
@@ -83496,6 +83561,28 @@ var recordsItems = external_exports.object({
     })
   )
 });
+var supportingDocuments = external_exports.object({
+  version: external_exports.number().int(),
+  intro: external_exports.string(),
+  items: external_exports.array(
+    external_exports.object({
+      id: external_exports.string(),
+      label: external_exports.string(),
+      doc_types: external_exports.array(external_exports.string()),
+      /** One per child, or one from each therapist. */
+      scope: external_exports.enum(["child", "therapist"]),
+      /** Only when the child sees a therapist of one of these kinds. */
+      disciplines: external_exports.array(external_exports.string()).optional(),
+      who: external_exports.string().optional(),
+      ask_for: external_exports.string(),
+      why: external_exports.string(),
+      /** Older than this many months counts as out of date. */
+      current_months: external_exports.number().int().positive().optional(),
+      /** Listed for the parent, never put on the To do list. */
+      optional: external_exports.boolean().default(false)
+    })
+  )
+});
 function decide(table, s2) {
   for (const row of table.rows) {
     const w2 = row.when;
@@ -83534,8 +83621,13 @@ function loadContent(dir, insurerSlug, insurerName) {
     profile: existsSync6(join8(dir, "insurers", `${insurerSlug}.json`)) ? insurerProfile.parse(read(join8("insurers", `${insurerSlug}.json`))) : insurerProfile.parse({ ...read(join8("insurers", "_generic.json")), slug: insurerSlug, name: insurerName ?? insurerSlug }),
     decisions: decisionTable.parse(read("decision-table.json")),
     templates,
-    records_items: recordsItems.parse(read("records-items.json"))
+    records_items: recordsItems.parse(read("records-items.json")),
+    supporting: loadSupporting(dir)
   };
+}
+function loadSupporting(dir) {
+  const file2 = join8(dir, "supporting-documents.json");
+  return supportingDocuments.parse(existsSync6(file2) ? JSON.parse(readFileSync5(file2, "utf8")) : { version: 0, intro: "", items: [] });
 }
 
 // src/access/gate.ts
@@ -83823,7 +83915,7 @@ var letterExtraction = external_exports.object({
   decision: external_exports.enum(["upheld", "overturned", "partially_overturned"]).nullable().default(null)
 });
 var clinicalExtraction = external_exports.object({
-  doc_type: external_exports.enum(["PlanOfCare", "Eval", "LMN", "Referral", "Appeal", "RecordsPacket"]),
+  doc_type: external_exports.enum(["PlanOfCare", "Eval", "LMN", "Referral", "Diagnosis", "HearingTest", "Appeal", "RecordsPacket"]),
   provider_name: external_exports.string().nullable(),
   patient_name: external_exports.string(),
   issue_date: isoDate,
@@ -83875,11 +83967,11 @@ function recipe2(dir, id) {
   if (!found) throw new ServedError(`No recipe "${id}".`);
   return found;
 }
-function servedInsurerProfile(dir, slug4) {
-  if (!SLUG.test(slug4)) throw new ServedError(`"${slug4}" isn't an insurer slug.`);
-  const file2 = join11(dir, "insurers", `${slug4}.json`);
+function servedInsurerProfile(dir, slug5) {
+  if (!SLUG.test(slug5)) throw new ServedError(`"${slug5}" isn't an insurer slug.`);
+  const file2 = join11(dir, "insurers", `${slug5}.json`);
   if (existsSync9(file2)) return insurerProfile.parse(JSON.parse(readFileSync8(file2, "utf8")));
-  const generic = insurerProfile.parse({ ...JSON.parse(readFileSync8(join11(dir, "insurers", "_generic.json"), "utf8")), slug: slug4 });
+  const generic = insurerProfile.parse({ ...JSON.parse(readFileSync8(join11(dir, "insurers", "_generic.json"), "utf8")), slug: slug5 });
   return { ...generic, note: "No reviewed profile for this insurer. Read code meanings, addresses and fax numbers from the family's own notices and letters, and deadlines from their plan booklet." };
 }
 function servedDecisionTable(dir) {
@@ -83967,7 +84059,7 @@ var FAMILY_EXAMPLE = {
     { name: "Jo Placeholder", therapy: "OT", portal_address: null }
   ]
 };
-var slug = (text) => text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+var slug2 = (text) => text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 function canonical(name) {
   const words2 = name.split(",")[0].trim().split(/\s+/).map((w2) => w2.normalize("NFKD").replace(/[^A-Za-z]/g, "")).filter(Boolean);
   if (words2.length < 2) throw new SetupError(`"${name}" needs a first and a last name, because both go into file names.`);
@@ -83988,7 +84080,7 @@ function setUpFamily(store, recipes, input2) {
     if (t2.portal_address) clean(t2.portal_address);
   }
   if (a2.insurer.portal_address) clean(a2.insurer.portal_address);
-  if (!slug(a2.insurer.name)) throw new SetupError("The insurer needs a name.");
+  if (!slug2(a2.insurer.name)) throw new SetupError("The insurer needs a name.");
   const twice = a2.therapists.map((t2) => canonical(t2.name)).find((name, i2, all) => all.indexOf(name) !== i2);
   if (twice) throw new SetupError(`Two therapists would both be filed as "${twice}". List each therapist once.`);
   const event2 = store.appendEvent({ actor: "parent", type: "parent_statement", data: { kind: "setup" } });
@@ -83997,7 +84089,7 @@ function setUpFamily(store, recipes, input2) {
     const recipe3 = url2 ? matchRecipe(recipes, `${url2}/`) : null;
     return { recipe: recipe3, word: !url2 ? "no portal: paperwork arrives in Docs to file" : recipe3 ? recipe3.verified ? "reviewed recipe" : "recipe on file, not yet proven end to end" : "nobody has worked this portal out yet: run /claims-discover after sign-in" };
   };
-  const insurerSlug = slug(a2.insurer.name);
+  const insurerSlug = slug2(a2.insurer.name);
   const config3 = store.singleton("config");
   const before = store.singleton("household");
   store.setSingleton(
@@ -84005,8 +84097,8 @@ function setUpFamily(store, recipes, input2) {
     {
       id: "household",
       source,
-      members: [{ id: "mem_parent", name: a2.parent, role: "parent" }, ...a2.children.map((c2) => ({ id: `pt_${slug(c2.name)}`, name: c2.name, role: "patient" })), ...a2.others_on_the_plan.map((name) => ({ id: `mem_${slug(name)}`, name, role: "other" }))],
-      patients: a2.children.map((c2) => ({ id: `pt_${slug(c2.name)}`, name: c2.name, dob: c2.date_of_birth, aliases: c2.also_written_as })),
+      members: [{ id: "mem_parent", name: a2.parent, role: "parent" }, ...a2.children.map((c2) => ({ id: `pt_${slug2(c2.name)}`, name: c2.name, role: "patient" })), ...a2.others_on_the_plan.map((name) => ({ id: `mem_${slug2(name)}`, name, role: "other" }))],
+      patients: a2.children.map((c2) => ({ id: `pt_${slug2(c2.name)}`, name: c2.name, dob: c2.date_of_birth, aliases: c2.also_written_as })),
       insurers: [{ ...before?.insurers.find((i2) => i2.slug === insurerSlug) ?? {}, slug: insurerSlug, name: a2.insurer.name, plan_name: a2.insurer.plan_name, member_id: a2.insurer.member_id, group_number: a2.insurer.group_number, ...a2.insurer.phone ? { phone: a2.insurer.phone } : {} }],
       zip: a2.zip,
       audit_start: before?.audit_start ?? config3.audit_start
@@ -84134,13 +84226,13 @@ function loadPlanQuestions(contentDir2) {
   if (!existsSync12(file2)) throw new PlanProfileError("The content cache has no plan questions. Refresh it from the server.");
   return planQuestions.parse(JSON.parse(readFileSync10(file2, "utf8")));
 }
-var profileId = (slug4) => `plan_${slug4}`;
-var requestId2 = (slug4) => `req_plan_${slug4}`;
+var profileId = (slug5) => `plan_${slug5}`;
+var requestId2 = (slug5) => `req_plan_${slug5}`;
 function insurerFor(store, portalId) {
   const portal2 = store.must("portals", portalId);
-  const slug4 = /^insurer:(.+)$/.exec(portal2.kind)?.[1];
-  if (!slug4) throw new PlanProfileError("A plan booklet comes from an insurer's portal. This portal belongs to a provider.");
-  return { slug: slug4, name: store.singleton("household")?.insurers.find((i2) => i2.slug === slug4)?.name ?? slug4 };
+  const slug5 = /^insurer:(.+)$/.exec(portal2.kind)?.[1];
+  if (!slug5) throw new PlanProfileError("A plan booklet comes from an insurer's portal. This portal belongs to a provider.");
+  return { slug: slug5, name: store.singleton("household")?.insurers.find((i2) => i2.slug === slug5)?.name ?? slug5 };
 }
 function bookletQuestion(store, portalId) {
   const { name } = insurerFor(store, portalId);
@@ -84151,13 +84243,13 @@ function approveBooklet(store, portalId) {
   return store.appendEvent({ actor: "parent", type: "approval.granted", collection: "portals", record_id: portalId, data: { what: "save_plan_booklet" } }).id;
 }
 function saveBooklet(store, portalId, base643, title = null) {
-  const { slug: slug4 } = insurerFor(store, portalId);
+  const { slug: slug5 } = insurerFor(store, portalId);
   const approved = store.readEvents().some((e2) => e2.type === "approval.granted" && e2.record_id === portalId && e2.data?.what === "save_plan_booklet");
   if (!approved) throw new PlanProfileError("The parent hasn't agreed to save the plan booklet. Ask first.");
   const bytes = Buffer.from(base643.replace(/\s+/g, ""), "base64");
   if (bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw new PlanProfileError("What came back isn't a PDF. The portal may have answered with a sign-in page. Nothing was saved.");
   const hash2 = sha256(bytes.toString("base64"));
-  const before = store.get("plan_profiles", profileId(slug4));
+  const before = store.get("plan_profiles", profileId(slug5));
   if (before?.booklet?.sha256 === hash2) return before;
   const dir = join14(store.root, PLAN_FOLDER);
   mkdirSync6(dir, { recursive: true });
@@ -84165,7 +84257,7 @@ function saveBooklet(store, portalId, base643, title = null) {
   writeFileSync6(join14(store.root, file2), bytes);
   const saved = store.upsert(
     "plan_profiles",
-    { id: profileId(slug4), source: [`portal:${portalId}`], insurer_slug: slug4, booklet: { file: file2, sha256: hash2, pages: null, title }, facts: {}, not_found: [], status: "booklet_saved", confirmed: null },
+    { id: profileId(slug5), source: [`portal:${portalId}`], insurer_slug: slug5, booklet: { file: file2, sha256: hash2, pages: null, title }, facts: {}, not_found: [], status: "booklet_saved", confirmed: null },
     { type: "plan.booklet_saved" }
   );
   syncRequest2(store, saved);
@@ -84249,8 +84341,8 @@ function syncRequest2(store, profile) {
     status: "open"
   });
 }
-function recordPlanFacts(store, slug4, pagesText, input2, questions) {
-  const profile = store.get("plan_profiles", profileId(slug4));
+function recordPlanFacts(store, slug5, pagesText, input2, questions) {
+  const profile = store.get("plan_profiles", profileId(slug5));
   if (!profile?.booklet) throw new PlanProfileError("There's no plan booklet on file yet. Save it first.");
   const byKey = new Map(questions.facts.map((q2) => [q2.key, q2]));
   const facts = { ...profile.facts };
@@ -84288,13 +84380,13 @@ function reading(profile, questions) {
     question: "Here is what your plan booklet says, with the page for each. Does this match your plan? I'll use these for your deadlines once you say yes."
   };
 }
-function planReading(store, slug4, questions) {
-  const profile = store.get("plan_profiles", profileId(slug4));
+function planReading(store, slug5, questions) {
+  const profile = store.get("plan_profiles", profileId(slug5));
   if (!profile) throw new PlanProfileError("There's no plan booklet on file yet.");
   return reading(profile, questions);
 }
-function confirmPlanProfile(store, slug4, digest) {
-  const profile = store.get("plan_profiles", profileId(slug4));
+function confirmPlanProfile(store, slug5, digest) {
+  const profile = store.get("plan_profiles", profileId(slug5));
   if (!profile || Object.keys(profile.facts).length === 0) throw new PlanProfileError("There are no plan rules to confirm yet.");
   if (digestOf(profile.facts) !== digest) throw new PlanProfileError("The plan rules changed after the question was asked. Show the current list and ask again.");
   const approval = store.appendEvent({ actor: "parent", type: "approval.granted", collection: "plan_profiles", record_id: profile.id, data: { digest, what: "plan_rules" } });
@@ -84320,7 +84412,7 @@ function withPlanRules(profile, plan) {
     coinsurance: { in: share(f2.coinsurance_in) ?? profile.coinsurance.in, oon: share(f2.coinsurance_oon) ?? profile.coinsurance.oon }
   };
 }
-var planProfileFor = (store, slug4) => store.get("plan_profiles", profileId(slug4));
+var planProfileFor = (store, slug5) => store.get("plan_profiles", profileId(slug5));
 
 // src/submit/batch.ts
 import { copyFileSync as copyFileSync2, existsSync as existsSync14, mkdirSync as mkdirSync9 } from "node:fs";
@@ -84805,8 +84897,8 @@ var GuidedError = class extends Error {
 var CLEAN_FILINGS_BEFORE_TOOL_SUBMITS = 2;
 var formId = (portalId) => `lf_${portalId}`;
 function membershipFor(store, portalId) {
-  const slug4 = /^insurer:(.+)$/.exec(store.must("portals", portalId).kind)?.[1];
-  const insurer = store.singleton("household")?.insurers.find((i2) => i2.slug === slug4);
+  const slug5 = /^insurer:(.+)$/.exec(store.must("portals", portalId).kind)?.[1];
+  const insurer = store.singleton("household")?.insurers.find((i2) => i2.slug === slug5);
   return insurer ? { member_id: insurer.member_id, group_number: insurer.group_number } : null;
 }
 function claimSheet(store, submission2, portalId) {
@@ -84857,7 +84949,7 @@ var formLog = external_exports.object({
   /** The confirmation number just received, to work out its shape. The number itself is not kept. */
   confirmation_example: external_exports.string().optional()
 });
-var slug2 = (label) => label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "field";
+var slug3 = (label) => label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "field";
 function shapeOf(example) {
   const trimmed = example?.trim();
   if (!trimmed) return "[A-Za-z0-9][A-Za-z0-9-]{3,}";
@@ -84876,7 +84968,7 @@ function formFromLog(input2) {
     if (lineValue && !f2.per_service) problems.push(`"${f2.label}" takes a value that exists once per service line, so mark it per_service.`);
     if (known && !lineValue && f2.per_service) problems.push(`"${f2.label}" takes a value that exists once per claim, so it can't be per_service.`);
     return {
-      name: ask || !known ? slug2(f2.label) : f2.source,
+      name: ask || !known ? slug3(f2.label) : f2.source,
       kind: f2.kind,
       label: f2.label,
       ask: ask && f2.kind !== "button" && f2.kind !== "file",
@@ -85159,6 +85251,7 @@ function names(doc) {
       return { provider: doc.provider_name, patient: doc.patient_name };
   }
 }
+var FAMILY_RECORDS = ["Referral", "Diagnosis", "HearingTest"];
 function classify2(doc) {
   switch (doc.doc_type) {
     case "Invoice":
@@ -85227,8 +85320,8 @@ function ingestDocument(store, path, text, rawExtraction, confidence = 1) {
     return askParent(store, path, text, `Who is ${basename2(path)} for? It names "${who.patient}", which doesn't match a child in this workspace.`, []);
   }
   const provider2 = resolveProvider(store, who.provider);
-  const familyRecord = doc.doc_type === "Referral";
-  const providerRequired = !["RecordsRequest", "AppealDecision", "Letter", "Referral"].includes(doc.doc_type);
+  const familyRecord = FAMILY_RECORDS.includes(doc.doc_type);
+  const providerRequired = !["RecordsRequest", "AppealDecision", "Letter", ...FAMILY_RECORDS].includes(doc.doc_type);
   if (!provider2 && !familyRecord && (providerRequired || who.provider)) {
     return askParent(store, path, text, `Which therapist is ${basename2(path)} from? It names "${who.provider ?? "no provider"}", which doesn't match exactly one provider on file.`, []);
   }
@@ -85632,15 +85725,15 @@ function syncCase(store, touched, draft) {
     ...frozen ? {} : draft
   });
 }
-var slug3 = (id) => id.replace(/^[a-z]+_/, "");
+var slug4 = (id) => id.replace(/^[a-z]+_/, "");
 function syncCasesAndRequests(store, content, result, asOf) {
   const providers = new Map(store.list("providers").map((p) => [p.id, p]));
   const name = (id) => providers.get(id)?.display_name ?? "the provider";
   const requests = [];
   const touched = /* @__PURE__ */ new Set();
   const ask = (r2) => {
-    const { breaks, case_id, due } = r2;
-    let { breaks: _b, case_id: _c, due: _d, ...rest } = r2;
+    const { breaks, case_id, due, priority } = r2;
+    let { breaks: _b, case_id: _c, due: _d, priority: _p, ...rest } = r2;
     const linked = case_id ? store.get("cases", case_id) : void 0;
     if (linked && ["sent", "waiting_on_insurer", "won", "lost", "closed", "excluded"].includes(linked.status)) return;
     if (linked?.status === "awaiting_approval" && linked.draft) {
@@ -85658,7 +85751,7 @@ function syncCasesAndRequests(store, content, result, asOf) {
       ...rest,
       source: ["derived"],
       due: due ?? null,
-      priority: urgent ? 0 : base2,
+      priority: urgent ? 0 : priority ?? base2,
       linked: { break_code: breaks[0]?.code, case_id, session_ids: uniq(breaks.map((b2) => b2.session_id)) },
       status: "open"
     });
@@ -85675,7 +85768,7 @@ function syncCasesAndRequests(store, content, result, asOf) {
   for (const g2 of by("B01", (b2) => `${b2.provider_id}|${yearMonth(b2.service_date)}`)) {
     const b2 = g2[0];
     ask({
-      id: `req_b01_${slug3(b2.provider_id)}_${yearMonth(b2.service_date)}`,
+      id: `req_b01_${slug4(b2.provider_id)}_${yearMonth(b2.service_date)}`,
       kind: "needs_your_eyes",
       what: `${name(b2.provider_id)}'s paperwork shows a balance still owed for ${dates(g2)}.`,
       why: `The invoice or superbill itself says ${dollars(total(g2))} hasn't been paid in full. An insurer can turn down a claim for a visit that isn't shown as paid.`,
@@ -85687,7 +85780,7 @@ function syncCasesAndRequests(store, content, result, asOf) {
   for (const g2 of by("B02", (b2) => `${b2.provider_id}|${yearMonth(b2.service_date)}`)) {
     const b2 = g2[0];
     ask({
-      id: `req_b02_${slug3(b2.provider_id)}_${yearMonth(b2.service_date)}`,
+      id: `req_b02_${slug4(b2.provider_id)}_${yearMonth(b2.service_date)}`,
       kind: "ask_provider",
       what: `Ask ${name(b2.provider_id)} for the ${monthName(yearMonth(b2.service_date))} superbill.`,
       why: `${g2.length} session${g2.length > 1 ? "s" : ""} (${dates(g2)}) ${g2.length > 1 ? "have" : "has"} no superbill yet, so nothing can be claimed.`,
@@ -85725,7 +85818,7 @@ function syncCasesAndRequests(store, content, result, asOf) {
   for (const g2 of by("B05", (b2) => `${b2.provider_id}|${yearMonth(b2.service_date)}`)) {
     const b2 = g2[0];
     const c2 = syncCase(store, touched, {
-      id: `case_inquiry_${slug3(b2.provider_id)}_${yearMonth(b2.service_date)}`,
+      id: `case_inquiry_${slug4(b2.provider_id)}_${yearMonth(b2.service_date)}`,
       type: "status_inquiry",
       break_code: "B05",
       template: b2.template,
@@ -85862,7 +85955,7 @@ function syncCasesAndRequests(store, content, result, asOf) {
   for (const g2 of by("B10", (b2) => `${b2.provider_id}|${b2.service_date.slice(0, 4)}`)) {
     const b2 = g2[0];
     const c2 = syncCase(store, touched, {
-      id: `case_gap_${slug3(b2.provider_id)}_${b2.service_date.slice(0, 4)}`,
+      id: `case_gap_${slug4(b2.provider_id)}_${b2.service_date.slice(0, 4)}`,
       type: "network_gap",
       break_code: "B10",
       template: b2.template,
@@ -85927,7 +86020,7 @@ function syncCasesAndRequests(store, content, result, asOf) {
   }
   for (const b2 of result.breaks.filter((x2) => ["B13", "B14", "B15"].includes(x2.code))) {
     ask({
-      id: `req_${b2.code.toLowerCase()}_${slug3(b2.session_id)}`,
+      id: `req_${b2.code.toLowerCase()}_${slug4(b2.session_id)}`,
       kind: "needs_your_eyes",
       what: b2.message,
       why: b2.next_action,
@@ -85941,12 +86034,27 @@ function syncCasesAndRequests(store, content, result, asOf) {
   for (const [providerId, charges] of aside) {
     const amounts = charges.map((c2) => dollars(c2.charge));
     ask({
-      id: `req_other_charges_${slug3(providerId)}`,
+      id: `req_other_charges_${slug4(providerId)}`,
       kind: "needs_your_eyes",
       what: `${name(providerId)} charged you ${charges.length === 1 ? `${amounts[0]} on ${shortDate(charges[0].service_date)}` : `${charges.length} amounts (${uniq(amounts).slice(0, 4).join(", ")}${uniq(amounts).length > 4 ? ", ..." : ""})`} that ${charges.length === 1 ? "isn't" : "aren't"} clearly for a therapy visit.`,
       why: "I've left these out of every total. A deposit, tuition or a school or program fee usually doesn't belong with therapy claims.",
       where: "Tell me to leave them out for good, or to count them as money you paid for therapy.",
       amount_at_stake: charges.reduce((t2, c2) => t2 + c2.charge, 0),
+      breaks: []
+    });
+  }
+  const several = (store.singleton("household")?.patients.length ?? 1) > 1;
+  for (const gap of supportingGaps(store, content.supporting, asOf)) {
+    const labels = gap.rows.map((row) => `${row.label.charAt(0).toLowerCase()}${row.label.slice(1)}${row.status === "out_of_date" && row.dated ? ` (the one on file is from ${shortDate(row.dated)})` : ""}`);
+    const who = several ? ` for ${gap.rows[0].patient_name}` : "";
+    ask({
+      id: gap.request_id,
+      kind: gap.provider_id ? "ask_provider" : "drop_document",
+      what: gap.provider_id ? `Ask ${gap.from} for their ${labels.join(" and ")}${who}.` : `Add the ${labels[0]}${who}.`,
+      why: gap.rows.map((row) => row.why).join(" "),
+      where: gap.provider_id ? `Ask for ${gap.rows.map((row) => row.ask_for).join("; and ")}. I can write the note. When it arrives, save it into "Docs to file".` : `It comes from ${gap.from}: ask for ${gap.rows[0].ask_for}. Save it into "Docs to file" and I'll file it.`,
+      amount_at_stake: 0,
+      priority: 70,
       breaks: []
     });
   }
@@ -85989,7 +86097,7 @@ function syncCasesAndRequests(store, content, result, asOf) {
     store.upsert("requests_to_parent", { ...r2, status: existing2 && existing2.status !== "open" ? existing2.status : "open", ...existing2?.snoozed_until ? { snoozed_until: existing2.snoozed_until } : {}, ...existing2?.parent_note ? { parent_note: existing2.parent_note } : {} });
   }
   for (const existing2 of store.list("requests_to_parent")) {
-    const derived2 = /^req_(b\d\d|case|unmatched|other_charges)_/.test(existing2.id);
+    const derived2 = /^req_(b\d\d|case|unmatched|other_charges|support)_/.test(existing2.id);
     if (derived2 && !wanted.has(existing2.id) && existing2.status === "open") {
       store.removeDerived("requests_to_parent", existing2.id, "The break it came from is resolved.");
     }
@@ -86021,6 +86129,11 @@ function todoItem(store, r2) {
     answers = [
       { says: "I paid it", then: `claims paid <root> --provider ${provider2} --period ${month}` },
       { says: "I still owe it", then: "Nothing to run. Say it stays on the list until it is paid, and offer Not now." }
+    ];
+  } else if (r2.id.startsWith("req_support_") && r2.kind === "drop_document") {
+    answers = [
+      { says: "I have it, I'll add it now", then: 'Ask them to save it into "Docs to file" (or attach it here, and save it there for them), then file it (/claims-file). The item clears itself once it is filed.' },
+      { says: "I need to ask for it", then: `Say who to ask and exactly what to ask for, from this item's "where". Then claims todo-item <root> ${r2.id} --answer not-now --days 14 so it comes back if nothing arrives.` }
     ];
   } else if (r2.kind === "ask_provider") {
     group = "claude_can";
@@ -86142,7 +86255,7 @@ function surprises(store, asOf) {
     out2.push({
       kind: "joined_network",
       provider_id: providerId,
-      found: `From ${shortDate(since)} (${year}) the insurer's notices show ${name(providerId)} in network and paid directly.`,
+      found: `From ${shortDate(since)} the insurer's notices show ${name(providerId)} in network and paid directly.`,
       ask: `Did ${name(providerId)} join your insurer's network around ${shortDate(since)}?`,
       answers: [
         { says: "Yes", then: "Nothing to run: bills before that date stay yours to claim, and later ones are your in-network share." },
@@ -86214,7 +86327,7 @@ function surprises(store, asOf) {
     out2.push({
       kind: "before_start",
       provider_id: null,
-      found: `Your tracker starts on ${shortDate(earlier.start)} (${earlier.start.slice(0, 4)}). The insurer also shows services from before that date, which I haven't collected paperwork for: ${earlier.rows.map((r2) => `${r2.provider}, ${r2.services} ${r2.services === 1 ? "service" : "services"} on ${r2.claims} ${r2.claims === 1 ? "claim" : "claims"} (${r2.from.slice(0, 7)}${r2.to.slice(0, 7) === r2.from.slice(0, 7) ? "" : ` to ${r2.to.slice(0, 7)}`})`).join("; ")}. They are not in any total.`,
+      found: `Your tracker starts on ${shortDate(earlier.start)}. The insurer also shows services from before that date, which I haven't collected paperwork for: ${earlier.rows.map((r2) => `${r2.provider}, ${r2.services} ${r2.services === 1 ? "service" : "services"} on ${r2.claims} ${r2.claims === 1 ? "claim" : "claims"} (${r2.from.slice(0, 7)}${r2.to.slice(0, 7) === r2.from.slice(0, 7) ? "" : ` to ${r2.to.slice(0, 7)}`})`).join("; ")}. They are not in any total.`,
       ask: "Go back further and find the paperwork for those, or leave them as they are?",
       answers: [
         { says: `Go back to ${first.slice(0, 7)}`, then: `claims start-date <root> --from ${first.slice(0, 7)}-01, then collect again from each therapist's portal and the insurer's (documents before the old start date were skipped), then reconcile. Any other date the parent names works the same way.` },
@@ -86232,7 +86345,7 @@ function filedDocs(store, types) {
 }
 function buildSessions(store) {
   const work = [];
-  const slug4 = (id) => id.replace(/^[a-z]+_/, "");
+  const slug5 = (id) => id.replace(/^[a-z]+_/, "");
   const place = (doc, date6, kind, cpt) => {
     const sameDay = work.filter((w2) => w2.patient_id === doc.patient_id && w2.provider_id === doc.provider_id && w2.service_date === date6);
     const match = sameDay.find(
@@ -86241,7 +86354,7 @@ function buildSessions(store) {
     );
     if (match) return match;
     const created = {
-      id: `ses_${slug4(doc.patient_id)}_${slug4(doc.provider_id)}_${date6}${sameDay.length ? `_${sameDay.length + 1}` : ""}`,
+      id: `ses_${slug5(doc.patient_id)}_${slug5(doc.provider_id)}_${date6}${sameDay.length ? `_${sameDay.length + 1}` : ""}`,
       patient_id: doc.patient_id,
       provider_id: doc.provider_id,
       service_date: date6,
@@ -87042,7 +87155,7 @@ function providerLabel(store, claimNumbers) {
       const claim3 = store.get("claims", `clm_${n2}`);
       const provider2 = claim3?.provider_id ? store.get("providers", claim3.provider_id) : void 0;
       const month = claim3?.lines[0]?.service_date;
-      return `${provider2?.display_name ?? claim3?.provider_name_as_insurer ?? n2}${month ? ` (${(/* @__PURE__ */ new Date(`${month}T00:00:00Z`)).toLocaleString("en-US", { month: "short", timeZone: "UTC" })})` : ""}`;
+      return `${provider2?.display_name ?? claim3?.provider_name_as_insurer ?? n2}${month ? ` (${(/* @__PURE__ */ new Date(`${month}T00:00:00Z`)).toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" })})` : ""}`;
     })
   );
   return names2.join(", ");
@@ -87623,10 +87736,10 @@ function openStore(root) {
 }
 function contentFor(store) {
   const insurer = store.singleton("household")?.insurers[0];
-  const slug4 = insurer?.slug;
-  if (!slug4) throw new Error("No insurer on file yet. Finish /claims-setup first.");
-  const content = loadContent(contentDir(), slug4, insurer?.name);
-  return { ...content, profile: withPlanRules(content.profile, planProfileFor(store, slug4)) };
+  const slug5 = insurer?.slug;
+  if (!slug5) throw new Error("No insurer on file yet. Finish /claims-setup first.");
+  const content = loadContent(contentDir(), slug5, insurer?.name);
+  return { ...content, profile: withPlanRules(content.profile, planProfileFor(store, slug5)) };
 }
 function formContext(store, portalId) {
   const found = recipeForPortal(store, loadRecipes(contentDir()), portalId);
@@ -87646,7 +87759,7 @@ function readGate() {
 var workspaceAt = (root) => root && existsSync17(join21(resolve(root), ".claims", "config.json")) ? new Store(resolve(root)) : null;
 var UNGATED = /* @__PURE__ */ new Set(["init", "where", "sign-in", "access"]);
 var FREE = /* @__PURE__ */ new Set([
-  ...["text", "ingest", "portal-details", "claims-list", "appeals-list", "setup-family", "household", "provider", "portal", "served"],
+  ...["text", "ingest", "portal-details", "claims-list", "appeals-list", "setup-family", "supporting-docs", "household", "provider", "portal", "served"],
   ...["run-start", "run-status", "run-finish", "portal-pause", "portal-resume", "portal-done", "portal-recipe"],
   ...["collect-plan", "collect-approve", "collect-save", "collect-pending", "collect-pickup", "collect-downloaded", "download-methods", "download-method"],
   ...["discover-draft", "discover-confirm", "discover-share", "redact-report", "redact-recipe", "plan-booklet"]
@@ -88082,23 +88195,23 @@ async function main() {
     }
     case "plan-rules": {
       const store = openStore(positional[0]);
-      const slug4 = flags.insurer ?? store.singleton("household")?.insurers[0]?.slug ?? "";
+      const slug5 = flags.insurer ?? store.singleton("household")?.insurers[0]?.slug ?? "";
       const questions = loadPlanQuestions(contentDir());
       if (flags.questions !== void 0) out(questions.facts);
       else if (flags.text !== void 0) {
-        const booklet = planProfileFor(store, slug4)?.booklet;
+        const booklet = planProfileFor(store, slug5)?.booklet;
         if (!booklet) throw new Error("There's no plan booklet on file yet.");
         (await readPdfText(join21(store.root, booklet.file))).split("\n\f\n").forEach((page, i2) => console.log(`=== page ${i2 + 1} ===
 ${page}`));
       } else if (flags.facts) {
-        const booklet = planProfileFor(store, slug4)?.booklet;
+        const booklet = planProfileFor(store, slug5)?.booklet;
         if (!booklet) throw new Error("There's no plan booklet on file yet.");
         const pages = (await readPdfText(join21(store.root, booklet.file))).split("\n\f\n");
-        const { profile: _profile, ...rest2 } = recordPlanFacts(store, slug4, pages, JSON.parse(readFileSync14(resolve(flags.facts), "utf8")), questions);
+        const { profile: _profile, ...rest2 } = recordPlanFacts(store, slug5, pages, JSON.parse(readFileSync14(resolve(flags.facts), "utf8")), questions);
         out(rest2);
-      } else if (flags.confirm) out({ status: confirmPlanProfile(store, slug4, flags.confirm).status });
+      } else if (flags.confirm) out({ status: confirmPlanProfile(store, slug5, flags.confirm).status });
       else {
-        const { profile, ...rest2 } = planReading(store, slug4, questions);
+        const { profile, ...rest2 } = planReading(store, slug5, questions);
         out({ status: profile.status, booklet: profile.booklet, ...rest2 });
       }
       break;
@@ -88157,6 +88270,23 @@ ${page}`));
       out(command === "redact-report" ? redactFailureReport(store, input2) : redactRecipeProposal(store, input2));
       break;
     }
+    case "supporting-docs": {
+      const store = openStore(positional[0]);
+      const list = loadSupporting(contentDir());
+      const rows = supportingDocs(store, list, flags["as-of"] ?? today());
+      const needed = rows.filter((r2) => !r2.optional && r2.status !== "on_file");
+      out({
+        why: list.intro,
+        documents: rows.map(({ label, from, patient_name, status, dated, ask_for, why, optional: optional2 }) => ({ label, from, for: patient_name, status, dated, ask_for, why, optional: optional2 })),
+        still_needed: needed.length,
+        ask: needed.length ? "Do you have any of these to add now?" : null,
+        answers: needed.length ? [
+          { says: "Yes, I'll add some now", then: 'Ask them to save the files into "Docs to file" (or attach them here, and save them there for them), press Done, then file them (/claims-file) and run this again to show what is left.' },
+          { says: "I'll add them later", then: 'Say they can drop them into "Docs to file" any time, and that whatever is missing stays on the To do list until then.' }
+        ] : []
+      });
+      break;
+    }
     case "todo": {
       const store = openStore(positional[0]);
       out(orderedRequests(store, today()).map((r2) => ({ ...todoItem(store, r2), at_stake: dollars(r2.amount_at_stake), message_ready: r2.kind === "ask_provider" })));
@@ -88185,7 +88315,7 @@ ${page}`));
     }
   }
 }
-var REFRESHES = /* @__PURE__ */ new Set(["todo-item", "start-date", "case-sent", "case-approve", "import-case", "appeals-list", "claims-list", "prior-submission", "paid", "other-charges", "check-received", "plan-rules", "setup-family", "household", "provider", "submit-confirm"]);
+var REFRESHES = /* @__PURE__ */ new Set(["todo-item", "start-date", "case-sent", "case-approve", "import-case", "appeals-list", "claims-list", "prior-submission", "paid", "other-charges", "check-received", "plan-rules", "setup-family", "supporting-docs", "household", "provider", "submit-confirm"]);
 main().catch((error62) => {
   if (error62 instanceof AccessError || error62 instanceof SealedContentError) {
     console.error(error62.message);

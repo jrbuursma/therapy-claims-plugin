@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "intro": "Insurers often ask for these before they pay therapy claims, and appeals lean on them. Having them on file means a records request can be answered in days instead of weeks.",
+  "items": [
+    {
+      "id": "diagnosis",
+      "label": "Diagnosis report",
+      "doc_types": ["Diagnosis"],
+      "scope": "child",
+      "who": "the doctor or psychologist who diagnosed your child",
+      "ask_for": "the full diagnostic evaluation report, the one that names the diagnosis",
+      "why": "It is the reason therapy is covered at all, and the first thing a reviewer looks for."
+    },
+    {
+      "id": "referral",
+      "label": "Doctor's referral or prescription for therapy",
+      "doc_types": ["Referral"],
+      "scope": "child",
+      "who": "your pediatrician's office",
+      "ask_for": "a signed referral or prescription for each kind of therapy your child gets, with the diagnosis on it",
+      "why": "Insurers ask for a physician's order for therapy. One from the pediatrician covers every therapist.",
+      "current_months": 12
+    },
+    {
+      "id": "hearing_test",
+      "label": "Hearing test",
+      "doc_types": ["HearingTest"],
+      "scope": "child",
+      "disciplines": ["SLP"],
+      "who": "your pediatrician or the audiologist who did the test",
+      "ask_for": "the results of your child's most recent hearing test",
+      "why": "For speech therapy, insurers ask for a hearing test to rule out hearing loss as the cause."
+    },
+    {
+      "id": "evaluation",
+      "label": "First evaluation",
+      "doc_types": ["Eval"],
+      "scope": "therapist",
+      "ask_for": "the initial evaluation report, and any re-evaluations since",
+      "why": "It shows why therapy started and what was measured."
+    },
+    {
+      "id": "plan_of_care",
+      "label": "Current plan of care",
+      "doc_types": ["PlanOfCare"],
+      "scope": "therapist",
+      "ask_for": "the current plan of care or treatment plan, with measurable goals, how often and for how long",
+      "why": "Insurers want goals, frequency and duration in writing for the dates they are reviewing.",
+      "current_months": 12
+    },
+    {
+      "id": "medical_necessity",
+      "label": "Letter of medical necessity",
+      "doc_types": ["LMN"],
+      "scope": "therapist",
+      "ask_for": "a letter of medical necessity, if they have written one",
+      "why": "Not always needed, but it strengthens an appeal.",
+      "optional": true
+    }
+  ]
+}
