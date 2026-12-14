@@ -87299,7 +87299,10 @@ function monthRows(store, facts, asOf) {
 function yearView(store, content, reconciliation, year, asOf, label) {
   const inYear = (date6) => year === null || Number(date6.slice(0, 4)) === year;
   const facts = sessionFacts(store).filter((f2) => inYear(f2.session.service_date));
-  const breaks = reconciliation.breaks.filter((b2) => inYear(b2.service_date));
+  const settledByParent = new Set(
+    store.list("requests_to_parent").filter((r2) => r2.status !== "open" && r2.linked.break_code).flatMap((r2) => r2.linked.session_ids.map((id) => `${r2.linked.break_code}|${id}`))
+  );
+  const breaks = reconciliation.breaks.filter((b2) => inYear(b2.service_date) && !settledByParent.has(`${b2.code}|${b2.session_id}`));
   const providers = store.list("providers");
   const cases = store.list("cases");
   const status = (f2) => f2.session.status;
@@ -87350,8 +87353,11 @@ function yearView(store, content, reconciliation, year, asOf, label) {
     const awaiting = mine.filter((f2) => f2.session.refs.superbill_lines.length === 0 && f2.session.status !== "not_claimable");
     const filed = hasSuperbill.filter((f2) => f2.session.refs.submission_ids.length > 0 || f2.session.refs.claim_lines.length > 0);
     const issues = breaks.filter((b2) => b2.provider_id === p.id && PAPERWORK_CODES.includes(b2.code)).map((b2) => ({ date: b2.service_date, code: b2.code, label: BREAK_CODES[b2.code], message: b2.message, amount: b2.amount }));
+    const overdue = new Set(breaks.filter((b2) => b2.provider_id === p.id && ["B01", "B02"].includes(b2.code)).map((b2) => b2.session_id));
+    const expected = sum(awaiting.filter((f2) => !overdue.has(f2.session.id) && f2.session.refs.submission_ids.length === 0 && f2.session.refs.claim_lines.length === 0).map((f2) => f2.session.charge));
     paperwork.push({
       provider: p.display_name,
+      superbill_expected: expected,
       charged: sum(mine.map((f2) => f2.session.charge)),
       superbills: sum(hasSuperbill.map((f2) => f2.session.charge)),
       not_claimable: sum(notClaimable.map((f2) => f2.session.charge)),
