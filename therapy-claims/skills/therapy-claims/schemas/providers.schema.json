@@ -107,6 +107,12 @@
       "type": "integer",
       "minimum": -9007199254740991,
       "maximum": 9007199254740991
+    },
+    "superbill_due_day": {
+      "default": 4,
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 28
     }
   },
   "required": [

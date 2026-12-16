@@ -61852,6 +61852,12 @@ function monthName(ym) {
   const m2 = ym.length === 6 ? Number(ym.slice(4, 6)) : Number(ym.slice(5, 7));
   return MONTHS[m2 - 1] ?? ym;
 }
+function superbillDue(serviceDate, dueDay) {
+  const year = Number(serviceDate.slice(0, 4));
+  const month = Number(serviceDate.slice(5, 7));
+  const next = month === 12 ? { y: year + 1, m: 1 } : { y: year, m: month + 1 };
+  return `${next.y}-${String(next.m).padStart(2, "0")}-${String(dueDay).padStart(2, "0")}`;
+}
 
 // src/cases/common.ts
 var MONTHS2 = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -61987,8 +61993,8 @@ function supportingDocs(store, list, asOf) {
     const theirs = (seen.length || household2.patients.length > 1 ? seen : [...providers.keys()]).filter((id) => providers.has(id)).sort();
     if (theirs.length === 0 && household2.patients.length > 1) continue;
     const disciplines = uniq(theirs.map((id) => providers.get(id).discipline));
-    const state = (docTypes, providerId, currentMonths) => {
-      const have = filed.filter((d2) => docTypes.includes(d2.doc_type) && (!d2.patient_id || d2.patient_id === patient.id) && (providerId === null || d2.provider_id === providerId)).sort((a2, b2) => (a2.issue_date ?? "").localeCompare(b2.issue_date ?? ""));
+    const state = (docTypes, providerId, currentMonths, alsoIfDated = []) => {
+      const have = filed.filter((d2) => (docTypes.includes(d2.doc_type) || alsoIfDated.includes(d2.doc_type) && Boolean(d2.extracted?.period_end)) && (!d2.patient_id || d2.patient_id === patient.id) && (providerId === null || d2.provider_id === providerId)).sort((a2, b2) => (a2.issue_date ?? "").localeCompare(b2.issue_date ?? ""));
       const newest = have.at(-1);
       if (!newest) return { status: "missing", dated: null };
       const covers = newest.extracted?.period_end;
@@ -61999,9 +62005,9 @@ function supportingDocs(store, list, asOf) {
       if (item.disciplines && !item.disciplines.some((d2) => disciplines.includes(d2))) continue;
       const common = { item: item.id, label: item.label, patient_id: patient.id, patient_name: patient.name, ask_for: item.ask_for, why: item.why, optional: item.optional };
       if (item.scope === "child") {
-        rows.push({ ...common, provider_id: null, from: item.who ?? "whoever wrote it", ...state(item.doc_types, null, item.current_months) });
+        rows.push({ ...common, provider_id: null, from: item.who ?? "whoever wrote it", ...state(item.doc_types, null, item.current_months, item.also_if_dated) });
       } else {
-        for (const id of theirs) rows.push({ ...common, provider_id: id, from: providers.get(id).display_name, ...state(item.doc_types, id, item.current_months) });
+        for (const id of theirs) rows.push({ ...common, provider_id: id, from: providers.get(id).display_name, ...state(item.doc_types, id, item.current_months, item.also_if_dated) });
       }
     }
   }
@@ -62245,18 +62251,43 @@ function planPacket(store, content, c2) {
   const last = dates[dates.length - 1];
   const patientId = sessions[0]?.patient_id;
   const filed = store.list("documents").filter((d2) => d2.status === "filed" && (!patientId || d2.patient_id === patientId));
+  const patientName = store.singleton("household")?.patients.find((p) => p.id === patientId)?.name ?? "your child";
+  const therapist = store.get("providers", c2.provider_id ?? "")?.display_name ?? "this therapist";
   const items = letter2.requested_items.map((requested) => {
     const wording = requested.toLowerCase();
+    const mark = c2.not_applicable.find((n2) => n2.item.toLowerCase() === wording);
+    const skipped = mark && mark.kind !== "left_out" ? mark.reason : null;
+    const left_out = mark?.kind === "left_out" ? mark.reason : null;
     const rule = content.records_items.items.find((r2) => r2.match.some((m2) => wording.includes(m2)));
-    if (!rule) return { requested, rule_id: null, documents: [], ask: "parent", ask_for: requested };
+    if (!rule) return { requested, rule_id: null, documents: [], ask: "parent", ask_for: requested, not_applicable: skipped, left_out, ask_first: null };
     const documents = filed.filter((d2) => rule.doc_types.includes(d2.doc_type)).filter((d2) => rule.ask !== "provider" || d2.provider_id === c2.provider_id).filter((d2) => {
       if (!rule.must_cover_service_dates) return true;
       const x2 = d2.extracted;
       return Boolean(first && last && x2?.period_start && x2.period_end && x2.period_start <= first && x2.period_end >= last);
     }).sort((a2, b2) => (a2.issue_date ?? "").localeCompare(b2.issue_date ?? ""));
-    return { requested, rule_id: rule.id, documents, ask: rule.ask, ask_for: rule.ask_for };
+    const ask_first = rule.only_if && !mark && documents.length === 0 ? { question: rule.only_if.ask_first.replace("{{patient}}", patientName).replace("{{provider}}", therapist), applies_when: rule.only_if.applies_when, reason_when_not: rule.only_if.reason_when_not } : null;
+    return { requested, rule_id: rule.id, documents, ask: rule.ask, ask_for: rule.ask_for, not_applicable: skipped, left_out, ask_first };
   });
-  return { letter: letter2, letter_document: store.must("documents", letter2.document_id), service_dates: dates, items, complete: items.every((i2) => i2.documents.length > 0) };
+  return { letter: letter2, letter_document: store.must("documents", letter2.document_id), service_dates: dates, items, complete: items.every((i2) => i2.documents.length > 0 || i2.not_applicable || i2.left_out) };
+}
+function markPacketItem(store, content, caseId, item, answer, reason, today2) {
+  const c2 = store.must("cases", caseId);
+  const plan = planPacket(store, content, c2);
+  const wanted = item.trim().toLowerCase();
+  const found = plan.items.find((i2) => i2.requested.toLowerCase() === wanted) ?? plan.items.find((i2) => i2.rule_id === wanted) ?? plan.items.find((i2) => i2.requested.toLowerCase().includes(wanted));
+  if (!found) throw new Error(`The letter doesn't list "${item}". It lists: ${plan.items.map((i2) => i2.requested).join("; ")}.`);
+  const rest = c2.not_applicable.filter((n2) => n2.item.toLowerCase() !== found.requested.toLowerCase());
+  if (answer === "not-applicable") {
+    const why = reason?.trim() || found.ask_first?.reason_when_not;
+    if (!why) throw new Error("Give --reason: one plain sentence the insurer will read on the cover sheet.");
+    rest.push({ item: found.requested, reason: why, date: today2, kind: "not_applicable" });
+  }
+  if (answer === "leave-out") {
+    if (found.documents.length > 0) throw new Error(`"${found.requested}" is on file, so it goes in the packet. To send without it, the parent says so about the document itself.`);
+    rest.push({ item: found.requested, reason: reason?.trim() || "Not available at this time.", date: today2, kind: "left_out" });
+  }
+  const updated = store.patch("cases", c2.id, { not_applicable: rest, ...c2.draft && !c2.sent ? { status: "open", draft: null, approved_by: null } : {} });
+  return planPacket(store, content, updated);
 }
 async function buildPacket(store, content, c2, plan, asOf) {
   if (!plan.complete) throw new Error("The packet isn't complete; ask for the missing items first.");
@@ -62269,15 +62300,24 @@ async function buildPacket(store, content, c2, plan, asOf) {
   for (const f2 of files) docPages += await pageCount(f2);
   const provider2 = c2.provider_id ? store.get("providers", c2.provider_id) : void 0;
   const enclosed = documents.map(
-    (d2, i2) => i2 === 0 ? `Your records request dated ${longDate(plan.letter.date)}` : `${TYPE_LABEL[d2.doc_type] ?? d2.doc_type}${d2.issue_date ? `, dated ${longDate(d2.issue_date)}` : ""}`
+    (d2, i2) => i2 === 0 ? `Your records request dated ${longDate(plan.letter.date)}` : `${d2.doc_type === "Eval" && plan.items.some((it2) => it2.rule_id === "plan_of_care" && it2.documents.some((x2) => x2.id === d2.id)) ? "Evaluation and plan of care" : TYPE_LABEL[d2.doc_type] ?? d2.doc_type}${d2.issue_date ? `, dated ${longDate(d2.issue_date)}` : ""}`
   );
+  const skippedItems = plan.items.filter((i2) => i2.documents.length === 0 && i2.not_applicable);
+  const leftOut = plan.items.filter((i2) => i2.documents.length === 0 && i2.left_out);
+  const cap = (t2) => `${t2.charAt(0).toUpperCase()}${t2.slice(1)}`;
   const cover = (pages) => renderTemplate(template4, {
     ...commonValues(store, content, asOf, plan.letter_document.patient_id ?? void 0),
     claim_number: c2.claim_refs.join(", "),
     letter_date: longDate(plan.letter.date),
     provider_name: provider2 ? [provider2.display_name, provider2.credentials].filter(Boolean).join(", ") : null,
     service_dates: dateList(plan.service_dates),
-    enclosed_list: bullets(enclosed),
+    enclosed_list: bullets(enclosed) + (skippedItems.length > 0 ? `
+
+Not enclosed, because it does not apply:
+${bullets(skippedItems.map((i2) => `${i2.requested.charAt(0).toUpperCase()}${i2.requested.slice(1)}: ${i2.not_applicable}`))}` : "") + (leftOut.length > 0 ? `
+
+Not enclosed:
+${bullets(leftOut.map((i2) => `${cap(i2.requested)}: ${i2.left_out}`))}` : ""),
     page_count: pages
   });
   let coverPages = 1;
@@ -62459,8 +62499,12 @@ async function draftCase(store, content, caseId, asOf) {
     const plan = planPacket(store, content, c2);
     const common = commonValues(store, content, asOf, void 0, c2.claim_refs);
     if (!plan.complete) {
-      const missing = plan.items.filter((i2) => i2.documents.length === 0);
-      const needs = missing.map((i2) => ({ from: i2.ask, what: i2.ask_for }));
+      const open2 = plan.items.filter((i2) => i2.documents.length === 0 && !i2.not_applicable && !i2.left_out);
+      const missing = open2.filter((i2) => !i2.ask_first);
+      const needs = [
+        ...open2.filter((i2) => i2.ask_first).map((i2) => ({ from: "parent", what: `The letter lists "${i2.requested}", which may not apply. Ask: ${i2.ask_first.question} If the answer is ${i2.ask_first.applies_when === "no" ? "yes" : "no"}, it doesn't apply: claims case-item <root> ${c2.id} --item "${i2.requested}" --answer not-applicable. Otherwise ask the ${i2.ask} for ${i2.ask_for}.` })),
+        ...missing.map((i2) => ({ from: i2.ask, what: `${i2.ask_for}. The letter asks for "${i2.requested}". If the parent would rather send the packet without it: claims case-item <root> ${c2.id} --item "${i2.requested}" --answer leave-out.` }))
+      ];
       const files2 = [];
       const fromProvider = missing.filter((i2) => i2.ask === "provider");
       if (fromProvider.length > 0) {
@@ -82830,6 +82874,33 @@ function resolvePatient(store, name) {
 }
 
 // src/collect/collect.ts
+var SOURCE_WORDS = { EOB: "explanations of benefits", Letter: "letters", Superbill: "superbills", Invoice: "invoices", Receipt: "receipts", Statement: "statements" };
+var sourceWord = (type) => SOURCE_WORDS[type] ?? `${type} documents`;
+function listsRead(store, portalId) {
+  const run = currentRun(store);
+  const read = /* @__PURE__ */ new Set();
+  if (!run) return read;
+  for (const e2 of store.readEvents()) {
+    const d2 = e2.data;
+    if (e2.type === "checkpoint" && d2.flow === "collect" && d2.step === "lists_read" && d2.portal_id === portalId && d2.run_id === run) for (const t2 of d2.doc_types ?? []) read.add(t2);
+  }
+  return read;
+}
+function portalSources(store, recipe3, portalId, counts = /* @__PURE__ */ new Map()) {
+  const read = listsRead(store, portalId);
+  return recipe3.documents.map((d2) => ({
+    doc_type: d2.doc_type,
+    where: (d2.navigate ?? []).join(", then "),
+    collect: d2.collect,
+    read_this_run: read.has(d2.doc_type),
+    new: counts.get(d2.doc_type) ?? 0
+  }));
+}
+function stillToRead(sources) {
+  const left = sources.filter((x2) => x2.collect === "always" && !x2.read_this_run);
+  if (left.length === 0) return null;
+  return `Not read yet on this portal: ${left.map((x2) => `${sourceWord(x2.doc_type)}${x2.where ? ` (${x2.where})` : ""}`).join("; ")}. Read ${left.length === 1 ? "that list" : "those lists"} and plan again before finishing this portal.`;
+}
 var CollectError = class extends Error {
 };
 var TYPE_WORDS2 = {
@@ -82914,7 +82985,7 @@ function planDownloads(store, recipe3, portalId, listed, opts = {}) {
   const types = new Set(recipe3.documents.map((d2) => d2.doc_type));
   const notNeeded = new Set(opts.include_when_asked ? [] : recipe3.documents.filter((d2) => d2.collect === "when_asked").map((d2) => d2.doc_type));
   const unconfirmed = unconfirmedDocTypes(store, recipe3.id);
-  const plan = { portal_id: portalId, new_items: [], skipped: [], other_providers: [], left_out: null, summary: "", digest: "" };
+  const plan = { portal_id: portalId, new_items: [], skipped: [], other_providers: [], left_out: null, summary: "", digest: "", sources: [], still_to_read: null };
   const others = /* @__PURE__ */ new Map();
   const seen = /* @__PURE__ */ new Map();
   for (const listed0 of listed) {
@@ -82945,6 +83016,11 @@ function planDownloads(store, recipe3, portalId, listed, opts = {}) {
   const left = [...others.values()].reduce((a2, b2) => a2 + b2, 0);
   if (left > 0) plan.left_out = `Left alone: ${left} document${left === 1 ? "" : "s"} for ${others.size === 1 ? "a provider who isn't" : `${others.size} providers who aren't`} one of the therapists you listed (${plan.other_providers.join("; ")}).`;
   plan.digest = sha256(JSON.stringify(plan.new_items.map((i2) => i2.key))).slice(0, 16);
+  const already = listsRead(store, portalId);
+  const now = uniq([...opts.lists_read ?? [], ...listed.map((i2) => i2.doc_type)]).filter((t2) => types.has(t2) && !already.has(t2));
+  if (now.length > 0 && currentRun(store)) store.checkpoint("collect", "lists_read", { portal_id: portalId, run_id: currentRun(store), doc_types: now });
+  plan.sources = portalSources(store, recipe3, portalId, counts).filter((x2) => !unconfirmed.has(x2.doc_type));
+  plan.still_to_read = stillToRead(plan.sources);
   return plan;
 }
 function approveDownloads(store, plan, digest) {
@@ -83035,7 +83111,89 @@ function runStatus(store) {
 }
 
 // src/version.ts
-var BUILD = true ? "0.2.202612141705" : "dev";
+var BUILD = true ? "0.2.202612161519" : "dev";
+var UPDATE_URL = "https://raw.githubusercontent.com/jrbuursma/therapy-claims-plugin/main/therapy-claims/.claude-plugin/plugin.json" ? "https://raw.githubusercontent.com/jrbuursma/therapy-claims-plugin/main/therapy-claims/.claude-plugin/plugin.json" : null;
+var UPDATE_STEPS = "Open the Plugins page, click therapy-claims, check for updates and press Update. Then start a new chat: a chat that is already open keeps the old version.";
+function isNewer(latest, current) {
+  const a2 = latest.split(".").map(Number);
+  const b2 = current.split(".").map(Number);
+  if (a2.some(Number.isNaN) || b2.some(Number.isNaN)) return false;
+  for (let i2 = 0; i2 < Math.max(a2.length, b2.length); i2++) if ((a2[i2] ?? 0) !== (b2[i2] ?? 0)) return (a2[i2] ?? 0) > (b2[i2] ?? 0);
+  return false;
+}
+async function checkForUpdate(current = BUILD, url2 = UPDATE_URL, fetcher = fetch) {
+  let latest = null;
+  if (url2) {
+    try {
+      const response = await fetcher(url2, { signal: AbortSignal.timeout(2500) });
+      const version2 = response.ok ? (await response.json()).version : null;
+      if (typeof version2 === "string") latest = version2;
+    } catch {
+      latest = null;
+    }
+  }
+  const newer = latest !== null && isNewer(latest, current);
+  return { version: current, latest, update_available: newer, ...newer ? { how_to_update: UPDATE_STEPS } : {} };
+}
+
+// src/flows/notices.ts
+var NoticeError = class extends Error {
+};
+var noticesFound = external_exports.array(external_exports.object({ date: external_exports.string().regex(/^\d{4}-\d{2}-\d{2}$/), subject: external_exports.string() }));
+var ADDRESS = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+var DOMAIN = /^@?[a-z0-9.-]+\.[a-z]{2,}$/i;
+function portalName(store, portal2) {
+  const provider2 = store.list("providers").find((p) => p.portal_id === portal2.id);
+  if (provider2) return `${provider2.display_name}'s portal`;
+  const household2 = store.singleton("household");
+  const insurer = portal2.kind.startsWith("insurer:") ? household2?.insurers.find((i2) => `insurer:${i2.slug}` === portal2.kind) : void 0;
+  return insurer?.name ?? portal2.owner ?? portal2.id;
+}
+function noticePlan(store, today2) {
+  const mailbox = store.singleton("config")?.notice_mailbox?.address ?? null;
+  const portals = store.list("portals").map((p) => ({
+    portal_id: p.id,
+    name: portalName(store, p),
+    senders: p.notices?.senders ?? [],
+    // Mail is looked at from the day after the last check; the first check goes back two weeks.
+    search_after: (p.notices?.senders.length ?? 0) > 0 ? p.notices?.checked_through ?? addDays(today2, -14) : null,
+    waiting_news: p.notices?.news ?? []
+  }));
+  const missing = [
+    ...mailbox ? [] : ["No mailbox is confirmed yet. Check that mail is connected in Claude and ask the parent which address their portals write to."],
+    ...portals.filter((p) => p.senders.length === 0).map((p) => `${p.name}: no sender on file. Find its latest notice email with the parent and save who it came from.`)
+  ];
+  return { ready: Boolean(mailbox) && portals.some((p) => p.senders.length > 0), mailbox, portals, missing };
+}
+function setNoticeMailbox(store, address2, today2) {
+  const clean2 = address2.trim().toLowerCase();
+  if (!ADDRESS.test(clean2)) throw new NoticeError(`"${address2}" doesn't look like an email address.`);
+  const config3 = store.singleton("config");
+  if (!config3) throw new NoticeError("No workspace here yet. Run setup first.");
+  store.setSingleton("config", { ...config3, notice_mailbox: { address: clean2, confirmed: today2 } }, { actor: "parent", type: "notices.mailbox_confirmed" });
+  return clean2;
+}
+function addNoticeSender(store, portalId, sender) {
+  const clean2 = sender.trim().toLowerCase();
+  if (!ADDRESS.test(clean2) && !DOMAIN.test(clean2)) throw new NoticeError(`"${sender}" isn't an email address or a domain like @example.com.`);
+  const portal2 = store.must("portals", portalId);
+  const senders = [.../* @__PURE__ */ new Set([...portal2.notices?.senders ?? [], clean2])];
+  return store.patch("portals", portalId, { notices: { news: [], ...portal2.notices, senders } }, { actor: "parent", type: "notices.sender_confirmed" }).notices.senders;
+}
+function recordNotices(store, portalId, found, today2) {
+  const portal2 = store.must("portals", portalId);
+  if (!portal2.notices?.senders.length) throw new NoticeError("No sender is on file for this portal, so there is nothing to check its mail against.");
+  const seen = new Set(portal2.notices.news.map((n2) => `${n2.date}|${n2.subject}`));
+  const fresh = found.map((f2) => ({ date: f2.date, subject: f2.subject.trim().slice(0, 200) })).filter((f2) => !seen.has(`${f2.date}|${f2.subject}`) && (!portal2.notices.checked_through || f2.date >= portal2.notices.checked_through)).sort((a2, b2) => a2.date.localeCompare(b2.date));
+  store.patch("portals", portalId, { notices: { ...portal2.notices, checked_through: today2, news: [...portal2.notices.news, ...fresh] } }, { type: "notices.checked", data: { found: fresh.length } });
+  const name = portalName(store, portal2);
+  const say = fresh.length === 0 ? null : fresh.length === 1 ? `${name} emailed on ${shortDate(fresh[0].date)}: "${fresh[0].subject}". Sign in there and type /claims-run, and I'll collect what's new.` : `${name} sent ${fresh.length} emails since ${shortDate(fresh[0].date)}, the latest "${fresh.at(-1).subject}". Sign in there and type /claims-run, and I'll collect what's new.`;
+  return { portal_id: portalId, new: fresh, say };
+}
+function clearNotices(store, portalId) {
+  const portal2 = store.get("portals", portalId);
+  if (portal2?.notices?.news.length) store.patch("portals", portalId, { notices: { ...portal2.notices, news: [] } }, { type: "notices.cleared" });
+}
 
 // src/content/load.ts
 import { existsSync as existsSync6, readdirSync as readdirSync2, readFileSync as readFileSync5 } from "node:fs";
@@ -83137,8 +83295,10 @@ var provider = external_exports.object({
   billing_entity: external_exports.object({ name: external_exports.string(), npi: external_exports.string().optional(), tin: external_exports.string().optional() }).optional(),
   network_status: external_exports.record(external_exports.string(), networkLevel).default({}),
   portal_id: external_exports.string().optional(),
-  /** Days after a payment when a superbill is normally expected. */
-  superbill_days: external_exports.number().int().default(7)
+  /** Older rule, kept so earlier workspaces still load: days after a payment when a superbill was expected. */
+  superbill_days: external_exports.number().int().default(7),
+  /** Superbills come once the month is over: a month's superbill is expected by this day of the following month. */
+  superbill_due_day: external_exports.number().int().min(1).max(28).default(4)
 });
 var portal = external_exports.object({
   ...base,
@@ -83158,6 +83318,15 @@ var portal = external_exports.object({
   appeals_read: external_exports.object({ date: isoDate, found: external_exports.number().int() }).optional(),
   /** When the parent last said whether they have any appeals the site doesn't show. */
   appeals_asked: isoDate.optional(),
+  /**
+   * Email notices: the addresses this portal writes from when something new is ready (each confirmed by the parent),
+   * how far the mailbox has been checked, and notices seen since the portal was last collected.
+   */
+  notices: external_exports.object({
+    senders: external_exports.array(external_exports.string()).default([]),
+    checked_through: isoDate.optional(),
+    news: external_exports.array(external_exports.object({ date: isoDate, subject: external_exports.string() })).default([])
+  }).optional(),
   notes: external_exports.string().optional()
 });
 var localRecipe = external_exports.object({
@@ -83389,6 +83558,12 @@ var caseRecord = external_exports.object({
   insurer_case_number: external_exports.string().nullable(),
   level: external_exports.number().int().min(1).default(1),
   artifacts: external_exports.array(external_exports.string()).default([]),
+  /**
+   * Items on the insurer's list that the packet goes without, on the parent's word: ones that don't apply (a discharge
+   * summary while therapy continues), and ones the parent chose to leave out after being told the insurer asked for them.
+   * Both are stated on the cover sheet.
+   */
+  not_applicable: external_exports.array(external_exports.object({ item: external_exports.string(), reason: external_exports.string(), date: isoDate, kind: external_exports.enum(["not_applicable", "left_out"]).default("not_applicable") })).default([]),
   /** What the agent found and saved to support the case, e.g. a provider-directory search (PRD §6.8). */
   evidence: external_exports.array(external_exports.object({ date: isoDate, description: external_exports.string(), path: external_exports.string().nullable() })).default([]),
   /** The current draft: what would be sent, how, and to where. Set by the drafting flow. */
@@ -83424,7 +83599,9 @@ var requestToParent = external_exports.object({
   /** "Not now": hidden from the list until this date. */
   snoozed_until: isoDate.optional(),
   /** The parent's reason when they said an item doesn't apply. */
-  parent_note: external_exports.string().optional()
+  parent_note: external_exports.string().optional(),
+  /** The parent has asked someone (a therapist, a doctor's office) for what this item needs, and is waiting to hear back. */
+  waiting_on: external_exports.object({ who: external_exports.string(), since: isoDate }).optional()
 });
 var config2 = external_exports.object({
   ...base,
@@ -83433,6 +83610,8 @@ var config2 = external_exports.object({
   audit_start: isoDate,
   /** The parent's answer about services the insurer shows from before `audit_start`: leave them out. Cleared when the start date moves. */
   earlier_services: external_exports.object({ decision: external_exports.literal("leave"), date: isoDate }).optional(),
+  /** The mailbox connected in Claude that the parent confirmed gets the portals' emails. */
+  notice_mailbox: external_exports.object({ address: external_exports.string(), confirmed: isoDate }).optional(),
   follow_up_days: external_exports.number().int().default(14),
   claim_inquiry_days: external_exports.number().int().default(30),
   submission_visible_days: external_exports.number().int().default(21),
@@ -83513,6 +83692,12 @@ var insurerProfile = external_exports.object({
    * They then come from the family's own plan booklet and from the documents themselves, and
    * until they do, no deadline is made up.
    */
+  /**
+   * What this insurer does when a notice says information is missing. "sent": a letter listing
+   * what it wants follows, so one is looked for. "unknown": not confirmed for this insurer; the
+   * notice is read first, and a letter is looked for only when the notice doesn't say what is needed.
+   */
+  missing_info_letter: external_exports.enum(["sent", "unknown"]).default("unknown"),
   appeal_window_days: external_exports.number().int().nullable(),
   network_gap_window_days: external_exports.number().int().nullable(),
   timely_filing_days: external_exports.number().int().nullable(),
@@ -83540,6 +83725,9 @@ var decisionRow = external_exports.object({
   }),
   break_code: external_exports.string().nullable(),
   action: external_exports.string(),
+  /** Set when this kind of action rarely succeeds, with the reason in plain words. Shown to the parent before they spend time on it. */
+  odds: external_exports.enum(["low"]).optional(),
+  odds_note: external_exports.string().optional(),
   case_type: external_exports.enum(["records", "appeal", "network_gap", "corrected_claim", "status_inquiry", "call"]).nullable(),
   template: external_exports.string().nullable(),
   deadline: external_exports.enum(["letter_due", "appeal_window", "network_gap_window", "none"])
@@ -83561,7 +83749,13 @@ var recordsItems = external_exports.object({
       doc_types: external_exports.array(external_exports.string()),
       must_cover_service_dates: external_exports.boolean(),
       ask: external_exports.enum(["provider", "parent"]),
-      ask_for: external_exports.string()
+      ask_for: external_exports.string(),
+      /**
+       * Insurers list some items that only apply in a certain case (a discharge summary, "if the
+       * patient is no longer receiving services"). The parent is asked first; when the answer
+       * isn't `applies_when`, the item is marked not applicable with this reason, and said so on the cover sheet.
+       */
+      only_if: external_exports.object({ ask_first: external_exports.string(), applies_when: external_exports.enum(["yes", "no"]), reason_when_not: external_exports.string() }).optional()
     })
   )
 });
@@ -83582,6 +83776,8 @@ var supportingDocuments = external_exports.object({
       why: external_exports.string(),
       /** Older than this many months counts as out of date. */
       current_months: external_exports.number().int().positive().optional(),
+      /** Document types that also count for this item when the document states the period it covers (an "evaluation and treatment plan" is a plan of care too). */
+      also_if_dated: external_exports.array(external_exports.string()).default([]),
       /** Listed for the parent, never put on the To do list. */
       optional: external_exports.boolean().default(false)
     })
@@ -84175,7 +84371,9 @@ var downloadMethods = external_exports.object({
       when: external_exports.string(),
       steps: external_exports.array(external_exports.string()),
       /** The browser's own download: it can stop at a Save box, so it is always tried last. */
-      fallback: external_exports.boolean().default(false)
+      fallback: external_exports.boolean().default(false),
+      /** Needs no click per document, so a whole list can be fetched by one script running in the page. */
+      no_click: external_exports.boolean().default(false)
     })
   )
 });
@@ -84202,8 +84400,18 @@ function downloadGuide(store, recipe3, portalId, methods) {
     handoff: methods.handoff ?? null,
     kinds: kinds.map(({ kind, fromRecipe }) => {
       const local = (portal2.download_methods ?? {})[kind];
-      const known = local && ids.includes(local) ? local : fromRecipe && ids.includes(fromRecipe) ? fromRecipe : null;
-      return { kind, known, known_from: known === null ? null : known === local ? "this_computer" : "recipe", try: known ? [known, ...order.filter((id) => id !== known)] : order };
+      const noClick = (id) => Boolean(id && methods.methods.find((m2) => m2.id === id)?.no_click);
+      const mine = local && ids.includes(local) ? local : null;
+      const theirs = fromRecipe && ids.includes(fromRecipe) ? fromRecipe : null;
+      const known = mine && theirs && !noClick(mine) && noClick(theirs) ? theirs : mine ?? theirs;
+      const rest = order.filter((id) => id !== known && id !== mine);
+      return {
+        kind,
+        known,
+        known_from: known === null ? null : known === mine ? "this_computer" : "recipe",
+        whole_list_in_one_script: noClick(known ?? void 0),
+        try: known ? [known, ...mine && mine !== known ? [mine] : [], ...rest] : order
+      };
     }),
     methods: methods.methods
   };
@@ -85772,7 +85980,7 @@ function syncCasesAndRequests(store, content, result, asOf) {
   const touched = /* @__PURE__ */ new Set();
   const ask = (r2) => {
     const { breaks, case_id, due, priority } = r2;
-    let { breaks: _b, case_id: _c, due: _d, priority: _p, ...rest } = r2;
+    let { breaks: _b, case_id: _c, due: _d, priority: _p, first, ...rest } = r2;
     const linked = case_id ? store.get("cases", case_id) : void 0;
     if (linked && ["sent", "waiting_on_insurer", "won", "lost", "closed", "excluded"].includes(linked.status)) return;
     if (linked?.status === "awaiting_approval" && linked.draft) {
@@ -85790,7 +85998,7 @@ function syncCasesAndRequests(store, content, result, asOf) {
       ...rest,
       source: ["derived"],
       due: due ?? null,
-      priority: urgent ? 0 : priority ?? base2,
+      priority: urgent ? first ? -1 : 0 : priority ?? base2,
       linked: { break_code: breaks[0]?.code, case_id, session_ids: uniq(breaks.map((b2) => b2.session_id)) },
       status: "open"
     });
@@ -85959,6 +86167,24 @@ function syncCasesAndRequests(store, content, result, asOf) {
       due: c2.deadline,
       breaks: g2,
       case_id: c2.id
+    });
+  }
+  const noLetter = /* @__PURE__ */ new Map();
+  for (const b2 of result.breaks.filter((x2) => x2.letter_missing && x2.claim_number)) noLetter.set(b2.claim_number, [...noLetter.get(b2.claim_number) ?? [], b2]);
+  for (const [claim3, g2] of noLetter) {
+    const b2 = g2[0];
+    const said = b2.detail ? ` The notice says: ${b2.detail}` : "";
+    ask({
+      id: `req_letter_${claim3}`,
+      kind: "drop_document",
+      what: `Find ${content.profile.name}'s letter about claim ${claim3} (${name(b2.provider_id)}, ${dates(g2)}).`,
+      why: `Its notice says it needs more information before it will pay, and no letter about this claim is on file.${said} ` + (content.profile.missing_info_letter === "sent" ? `${content.profile.name} sends a letter that lists exactly what it wants.` : "Insurers usually send a letter that lists exactly what they want; if the notice itself already says what is needed, that is enough."),
+      where: `I'll look in the portal's letters. If it came by mail or email, save it into "Docs to file".`,
+      amount_at_stake: total(g2),
+      due: earliest(g2),
+      priority: 38,
+      first: true,
+      breaks: []
     });
   }
   for (const g2 of by("B09", (b2) => b2.claim_number)) {
@@ -86133,7 +86359,7 @@ function syncCasesAndRequests(store, content, result, asOf) {
   const wanted = new Set(requests.map((r2) => r2.id));
   for (const r2 of requests) {
     const existing2 = store.get("requests_to_parent", r2.id);
-    store.upsert("requests_to_parent", { ...r2, status: existing2 && existing2.status !== "open" ? existing2.status : "open", ...existing2?.snoozed_until ? { snoozed_until: existing2.snoozed_until } : {}, ...existing2?.parent_note ? { parent_note: existing2.parent_note } : {} });
+    store.upsert("requests_to_parent", { ...r2, status: existing2 && existing2.status !== "open" ? existing2.status : "open", ...existing2?.snoozed_until ? { snoozed_until: existing2.snoozed_until } : {}, ...existing2?.parent_note ? { parent_note: existing2.parent_note } : {}, ...existing2?.waiting_on ? { waiting_on: existing2.waiting_on } : {} });
   }
   for (const existing2 of store.list("requests_to_parent")) {
     const derived2 = /^req_(b\d\d|case|unmatched|other_charges|support)_/.test(existing2.id);
@@ -86144,19 +86370,222 @@ function syncCasesAndRequests(store, content, result, asOf) {
 }
 function answerRequest(store, id, answer, options) {
   const r2 = store.must("requests_to_parent", id);
-  const { snoozed_until: _s2, ...rest } = structuredClone(r2);
+  const { snoozed_until: _s2, waiting_on: _w, ...rest } = structuredClone(r2);
   const until = new Date(Date.parse(`${options.today}T00:00:00Z`) + (options.days ?? 14) * 864e5).toISOString().slice(0, 10);
-  const next = answer === "not-now" ? { ...rest, status: "open", snoozed_until: until } : answer === "reopen" ? { ...rest, status: "open" } : { ...rest, status: answer === "done" ? "done" : "dismissed", ...options.note ? { parent_note: options.note } : {} };
+  const next = answer === "not-now" ? { ...rest, status: "open", snoozed_until: until, ...r2.waiting_on ? { waiting_on: r2.waiting_on } : {} } : answer === "asked" ? { ...rest, status: "open", snoozed_until: until, waiting_on: { who: options.who?.trim() || "them", since: options.today } } : answer === "reopen" ? { ...rest, status: "open" } : { ...rest, status: answer === "done" ? "done" : "dismissed", ...options.note ? { parent_note: options.note } : {} };
   return store.upsert("requests_to_parent", next, { actor: "parent", type: `request.${answer}` });
 }
 function orderedRequests(store, asOf = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)) {
   return store.list("requests_to_parent").filter((r2) => r2.status === "open" && !(r2.snoozed_until && r2.snoozed_until > asOf)).sort((a2, b2) => a2.priority - b2.priority || (a2.due ?? "9999").localeCompare(b2.due ?? "9999") || b2.amount_at_stake - a2.amount_at_stake || a2.id.localeCompare(b2.id));
 }
 
+// src/reconcile/accumulators.ts
+var keyOf = (a2) => `${a2.level}|${a2.network}|${a2.bucket}`;
+function history(store, planYear) {
+  const out2 = /* @__PURE__ */ new Map();
+  const snapshots = store.list("accumulators").filter((a2) => a2.plan_year === planYear).sort((a2, b2) => a2.as_of.localeCompare(b2.as_of) || a2.id.localeCompare(b2.id));
+  for (const a2 of snapshots) out2.set(keyOf(a2), [...out2.get(keyOf(a2)) ?? [], a2]);
+  return out2;
+}
+function currentAccumulators(store, planYear) {
+  return new Map([...history(store, planYear)].map(([key, list]) => [key, list.at(-1)]));
+}
+function trend(store, planYear) {
+  return new Map(
+    [...history(store, planYear)].map(([key, list]) => [
+      key,
+      list.filter((a2, i2) => i2 === 0 || a2.met !== list[i2 - 1].met || i2 === list.length - 1).map((a2) => ({ as_of: a2.as_of, met: a2.met }))
+    ])
+  );
+}
+function decreases(store, planYear) {
+  const out2 = [];
+  for (const [key, list] of history(store, planYear)) {
+    list.forEach((a2, i2) => {
+      const prev = list[i2 - 1];
+      if (prev && a2.met < prev.met) out2.push({ key, from: prev.met, to: a2.met, as_of: a2.as_of, source: a2.source });
+    });
+  }
+  return out2;
+}
+function isStale(asOfSnapshot, newestEobDate, today2) {
+  return newestEobDate !== null && asOfSnapshot < newestEobDate || daysBetween(asOfSnapshot, today2) > 30;
+}
+function position(current, patientId, network, profile) {
+  const left = (bucket) => {
+    const individual = current.get(`individual:${patientId}|${network}|${bucket}`);
+    const family = current.get(`family|${network}|${bucket}`);
+    if (!individual && !family) return null;
+    return Math.min(...[individual, family].filter((a2) => Boolean(a2)).map((a2) => Math.max(0, a2.limit - a2.met)));
+  };
+  const deductible = left("deductible");
+  const oop = left("oop");
+  const share = profile.coinsurance[network];
+  if (deductible === null || oop === null || share === null) return null;
+  return { deductible_left: Math.min(deductible, oop), oop_left: oop, plan_share: share };
+}
+function splitAllowed(allowed, p) {
+  const toDeductible = Math.min(allowed, p.deductible_left);
+  const afterDeductible = allowed - toDeductible;
+  const oopAfterDeductible = Math.max(0, p.oop_left - toDeductible);
+  const coinsurance = Math.min(Math.round(afterDeductible * (1 - p.plan_share)), oopAfterDeductible);
+  return { to_deductible: toDeductible, coinsurance, you_pay: toDeductible + coinsurance, plan_pays: allowed - toDeductible - coinsurance };
+}
+var pct = (share) => `${Math.round(share * 100)}%`;
+function nextClaimText(p, level) {
+  const lead = level === "in" ? "At the in-network level" : "Out-of-network";
+  if (p.oop_left === 0) return `${lead}: the out-of-pocket maximum is met, so the plan pays 100% of allowed.`;
+  if (p.deductible_left > 0) {
+    return `${lead}: about ${dollars(p.deductible_left)} more goes to the deductible, then the plan pays ${pct(p.plan_share)} of allowed.`;
+  }
+  if (p.oop_left <= 1e4) return `${lead}: you pay about the next ${dollars(p.oop_left)}, then the plan pays 100% of allowed.`;
+  return `${lead}: the deductible is met. The plan pays ${pct(p.plan_share)} of allowed and you pay ${pct(1 - p.plan_share)}, until you've paid ${dollars(p.oop_left)} more.`;
+}
+function allowedToReachCap(p) {
+  if (p.oop_left === 0) return 0;
+  const afterDeductible = Math.max(0, p.oop_left - p.deductible_left);
+  return p.deductible_left + (p.plan_share >= 1 ? 0 : Math.round(afterDeductible / (1 - p.plan_share)));
+}
+function accumulatorFindings(store, insurerSlug) {
+  const findings = [];
+  const providers = new Map(store.list("providers").map((p) => [p.id, p]));
+  const claims = new Map(store.list("claims").map((c2) => [c2.claim_number, c2]));
+  const snapshots = store.list("accumulators");
+  for (const eob2 of store.list("eobs").filter((e2) => e2.is_current)) {
+    const claim3 = claims.get(eob2.claim_number);
+    if (!claim3) continue;
+    const before = snapshots.filter((a2) => a2.plan_year === eob2.plan_year && a2.level === `individual:${claim3.patient_id}` && a2.network === eob2.network_level && a2.bucket === "deductible" && a2.as_of < eob2.notice_date).sort((a2, b2) => a2.as_of.localeCompare(b2.as_of) || a2.id.localeCompare(b2.id)).at(-1);
+    if (before && before.met >= before.limit && eob2.totals.deductible > 0) {
+      findings.push({
+        id: `acc_after_met_${eob2.claim_number}`,
+        kind: "applied_after_met",
+        claim_number: eob2.claim_number,
+        amount: eob2.totals.deductible,
+        as_of: eob2.notice_date,
+        message: `Claim ${eob2.claim_number} applied ${dollars(eob2.totals.deductible)} to the deductible, but the deductible was already met on ${before.as_of}.`
+      });
+    }
+    const expected = claim3.provider_id ? providers.get(claim3.provider_id)?.network_status[insurerSlug] : void 0;
+    const granted = store.list("cases").some((c2) => c2.type === "network_gap" && c2.gap_status === "granted" && c2.claim_refs.includes(eob2.claim_number));
+    const shouldBe = granted ? "in" : expected;
+    if (shouldBe && shouldBe !== eob2.network_level) {
+      findings.push({
+        id: `acc_network_${eob2.claim_number}`,
+        kind: "network_level",
+        claim_number: eob2.claim_number,
+        amount: eob2.totals.billed,
+        as_of: eob2.notice_date,
+        message: `Claim ${eob2.claim_number} was processed ${eob2.network_level === "in" ? "in network" : "out of network"}, but ${granted ? "a network-gap exception was granted for it" : `the provider is on file as ${shouldBe === "in" ? "in network" : "out of network"}`}.`
+      });
+    }
+  }
+  for (const year of new Set(snapshots.map((a2) => a2.plan_year))) {
+    for (const d2 of decreases(store, year)) {
+      const [level, network, bucket] = d2.key.split("|");
+      const eob2 = store.list("eobs").find((e2) => d2.source.includes(e2.document_id));
+      findings.push({
+        id: `acc_decrease_${year}_${d2.key.replace(/[|:]/g, "_")}_${d2.as_of}`,
+        kind: "decrease",
+        claim_number: eob2?.claim_number ?? null,
+        amount: d2.from - d2.to,
+        as_of: d2.as_of,
+        message: `The ${year} ${network === "in" ? "in-network" : "out-of-network"} ${level === "family" ? "family" : "individual"} ${bucket === "oop" ? "out-of-pocket total" : "deductible"} went down from ${dollars(d2.from)} to ${dollars(d2.to)} on ${d2.as_of}${eob2 ? `, on the notice for claim ${eob2.claim_number}` : ""}. A claim was probably reprocessed.`
+      });
+    }
+  }
+  return findings;
+}
+
+// src/reconcile/opportunity.ts
+function sessionsOf(store, r2) {
+  const kase = r2.linked.case_id ? store.get("cases", r2.linked.case_id) : void 0;
+  return uniq([...r2.linked.session_ids, ...kase?.session_ids ?? []]);
+}
+function opportunityContext(store, content, asOf) {
+  const all = sessionFacts(store);
+  const facts = new Map(all.map((f2) => [f2.session.id, f2]));
+  const allowedShare = /* @__PURE__ */ new Map();
+  for (const providerId of uniq(all.map((f2) => f2.session.provider_id))) {
+    const decided = all.filter((f2) => f2.session.provider_id === providerId && f2.line && f2.eob?.network_level === "oon" && f2.line.billed > 0 && f2.line.allowed > 0);
+    if (decided.length) allowedShare.set(providerId, Math.min(1, sum(decided.map((f2) => f2.line.allowed)) / sum(decided.map((f2) => f2.line.billed))));
+  }
+  const openByYear = /* @__PURE__ */ new Map();
+  for (const r2 of store.list("requests_to_parent").filter((x2) => x2.status === "open")) {
+    for (const id of sessionsOf(store, r2)) {
+      const f2 = facts.get(id);
+      if (!f2) continue;
+      const year = Number(f2.session.service_date.slice(0, 4));
+      openByYear.set(year, (openByYear.get(year) ?? /* @__PURE__ */ new Set()).add(id));
+    }
+  }
+  const cache = /* @__PURE__ */ new Map();
+  return {
+    facts,
+    allowedShare,
+    openByYear,
+    thisYear: Number(asOf.slice(0, 4)),
+    position: (year, patientId) => {
+      const key = `${year}|${patientId}`;
+      if (!cache.has(key)) cache.set(key, position(currentAccumulators(store, year), patientId, "oon", content.profile));
+      return cache.get(key);
+    }
+  };
+}
+function expectedAllowed(ctx, ids) {
+  let total = 0;
+  for (const id of ids) {
+    const f2 = ctx.facts.get(id);
+    if (!f2 || f2.direct_billed || f2.plan_paid > 0 || !["none", "open", "denied"].includes(f2.outcome)) continue;
+    total += Math.round((f2.line?.billed ?? f2.session.charge) * (ctx.allowedShare.get(f2.session.provider_id) ?? 1));
+  }
+  return total;
+}
+function opportunityFor(store, ctx, r2) {
+  const mine = sessionsOf(store, r2).filter((id) => ctx.facts.has(id));
+  if (mine.length === 0) return null;
+  const years = mine.map((id) => Number(ctx.facts.get(id).session.service_date.slice(0, 4)));
+  const year = [...new Set(years)].sort((a2, b2) => years.filter((y2) => y2 === b2).length - years.filter((y2) => y2 === a2).length)[0];
+  const inYear = mine.filter((id) => Number(ctx.facts.get(id).session.service_date.slice(0, 4)) === year);
+  const allowedMine = expectedAllowed(ctx, inYear);
+  if (allowedMine === 0) return null;
+  const pos = ctx.position(year, ctx.facts.get(inYear[0]).session.patient_id);
+  if (!pos) return null;
+  const allowedAll = expectedAllowed(ctx, ctx.openByYear.get(year) ?? inYear);
+  const alone = splitAllowed(allowedMine, pos).plan_pays;
+  const together = splitAllowed(Math.max(allowedAll, allowedMine), pos).plan_pays;
+  const others = allowedAll > allowedMine;
+  const past = year < ctx.thisYear;
+  const share = `${Math.round(pos.plan_share * 100)}%`;
+  let text;
+  if (pos.oop_left === 0) {
+    text = `Your ${year} out-of-pocket maximum is met, so the plan should pay all of what it allows on this: about ${dollars(alone)} could come back.`;
+  } else if (pos.deductible_left === 0) {
+    text = `Your ${year} out-of-network deductible is met, so the plan pays ${share} of what it allows: about ${dollars(alone)} of this could come back.`;
+  } else if (alone > 0) {
+    text = `This would finish your ${year} out-of-network deductible (${dollars(pos.deductible_left)} left) and about ${dollars(alone)} could come back.`;
+  } else if (others && together > 0) {
+    text = `On its own this only counts toward your ${year} out-of-network deductible (${dollars(pos.deductible_left)} left) and brings no money back. Together with your other open ${year} items you would pass the deductible, and about ${dollars(together)} could come back in all.`;
+  } else {
+    text = `This would only count toward your ${year} out-of-network deductible (${dollars(pos.deductible_left)} left)${others ? `, even together with your other open ${year} items` : ""}: no money comes back from it.` + (past ? ` ${year} is over, so there is little to gain here.` : ` It still helps: later ${year} claims pay sooner once the deductible is met.`);
+  }
+  return { plan_year: year, in_play: sum(inYear.map((id) => ctx.facts.get(id)).filter((f2) => f2.plan_paid === 0).map((f2) => f2.session.charge)), alone, together, text: `${text} This is an estimate from your plan's figures as last read.` };
+}
+
 // src/views/todo.ts
-var LATER = { says: "Not now", then: "claims todo-item <root> <id> --answer not-now (hides it for 14 days; --days N for another length)" };
-var NEVER2 = { says: "Doesn't apply", then: 'Ask why in one line, then claims todo-item <root> <id> --answer doesnt-apply --note "<their reason>"' };
-function todoItem(store, r2) {
+var LATER = { says: "Skip for now", then: "claims todo-item <root> <id> --answer not-now. Say it stays on the list, and that you won't bring it up again for two weeks (--days N for another length)." };
+var NEVER2 = { says: "No action needed", then: `claims todo-item <root> <id> --answer doesnt-apply --note "No action needed" (add their reason if they give one; don't ask for one). Say it is off the active list and nothing was done about it.` };
+var CASE_WORDS = {
+  records: { prep: "Build the records packet", act: "Send the records now", done: "I already sent the records" },
+  appeal: { prep: "Draft the appeal", act: "File the appeal now", done: "I already appealed" },
+  network_gap: { prep: "Draft the request", act: "Send the request now", done: "I already asked for this" },
+  corrected_claim: { prep: "Prepare the correction", act: "Send the correction now", done: "I already sent it" },
+  call: { prep: "Prep my call notes", act: "I'm calling now, walk me through it", done: "I already called" }
+};
+var FILE_IT = (id) => `Name each document in this item's "needs" and ask them to save it into "Docs to file" (or attach it here, and save it there for them). Then ask "Tell me when it's in" with a button "It's in", and wait for it. On their yes: file it (/claims-file), which reads it and logs it; say in one line what you read (what it is, who wrote it, its date). Then claims todo <root> and look at ${id} again: if its "needs" is now empty or the item is gone, say it is on file and go straight on to getting the filing ready (this item's next answer, or the item that was waiting for this document); if something is still listed, say what and ask for that one.`;
+function todoContext(store, content, asOf) {
+  return { content, asOf, opportunity: opportunityContext(store, content, asOf), supporting: supportingGaps(store, content.supporting, asOf) };
+}
+function todoItem(store, r2, ctx) {
   const caseId = r2.linked.case_id;
   const kase = caseId ? store.get("cases", caseId) : void 0;
   const session2 = r2.linked.session_ids.map((id) => store.get("sessions", id)).find(Boolean);
@@ -86164,50 +86593,55 @@ function todoItem(store, r2) {
   const provider2 = session2?.provider_id ?? kase?.provider_id ?? "<provider id>";
   let group = "your_answer";
   let answers = [];
+  const sentBy = (id, channel) => `Ask roughly when${channel ? "" : " and how"}, then claims case-sent <root> ${id} --sent-by parent --date <date> --channel ${channel || "<fax|mail|portal>"}`;
   if (r2.id.startsWith("req_b01_")) {
     answers = [
       { says: "I paid it", then: `claims paid <root> --provider ${provider2} --period ${month}` },
-      { says: "I still owe it", then: "Nothing to run. Say it stays on the list until it is paid, and offer Not now." }
+      { says: "I still owe it", then: "Nothing to run. Say it stays on the list until it is paid, and offer Skip for now." }
+    ];
+  } else if (r2.id.startsWith("req_letter_")) {
+    group = "claude_can";
+    answers = [
+      { says: "Check the portal for it", then: `Collect from the insurer's portal only, the way /claims-run step 3 does, reading every list it has and above all its letters; download what is new after the parent's yes and file it. If the portal's recipe names no letters list and you can't see one in its menus (look under messages, documents, mail or correspondence), say so and ask the parent to look in the portal and in their mail, download the letter and save it into "Docs to file"; then carry on as in "I have the letter".` },
+      { says: "I have the letter, I'll add it now", then: FILE_IT(r2.id) },
+      { says: "The notice already says what's needed", then: `Read back what the notice says is needed (in this item's "why"). Only if it names the exact documents or corrections: claims todo-item <root> ${r2.id} --answer done --note "<what the notice asks for>", then go on to this claim's own item. If it is vague ("additional information"), say a letter is still needed and offer the first two answers.` }
     ];
   } else if (r2.id.startsWith("req_support_") && r2.kind === "drop_document") {
     answers = [
-      { says: "I have it, I'll add it now", then: 'Ask them to save it into "Docs to file" (or attach it here, and save it there for them), then file it (/claims-file). The item clears itself once it is filed.' },
-      { says: "I need to ask for it", then: `Say who to ask and exactly what to ask for, from this item's "where". Then claims todo-item <root> ${r2.id} --answer not-now --days 14 so it comes back if nothing arrives.` }
+      { says: "I have it, I'll add it now", then: FILE_IT(r2.id) },
+      { says: "Help me ask for it", then: `Say who to ask and exactly what to ask for, from this item's "where", and offer to write the note. Once they have asked, claims todo-item <root> ${r2.id} --answer asked --who "<who they asked>".` }
     ];
   } else if (r2.kind === "ask_provider") {
     group = "claude_can";
     answers = [
-      { says: "Write the note to the therapist", then: `claims message <root> ${r2.id}. Show the note; the parent sends it themselves. Then claims todo-item <root> ${r2.id} --answer not-now --days 14 so it comes back if nothing arrives.` },
-      { says: "I already asked them", then: `claims todo-item <root> ${r2.id} --answer not-now --days 14` },
-      { says: "I have the document", then: 'Ask them to drop it in "Docs to file", then file it (/claims-file) and reconcile.' }
+      ...r2.id.startsWith("req_support_") ? [{ says: "I have it, I'll add it now", then: FILE_IT(r2.id) }] : [],
+      { says: "Write the note for me", then: `claims message <root> ${r2.id}. Show the note for the parent to send themselves. Then, once they say it has gone, claims todo-item <root> ${r2.id} --answer asked --who "<the therapist's name>".` },
+      { says: "Send the note now", then: `claims message <root> ${r2.id}. Show the note. If the parent's mail is connected here, offer to send it from their mailbox to the address they give or confirm, and send only after they have read it and said yes; otherwise they send it themselves. Once it has gone, claims todo-item <root> ${r2.id} --answer asked --who "<the therapist's name>".` },
+      { says: `I've already reached out to ${store.get("providers", provider2)?.display_name ?? "them"}`, then: `claims todo-item <root> ${r2.id} --answer asked --who "<the therapist's name>". Say it stays on the list as waiting on them, and that you'll bring it up again in two weeks if nothing has come.` }
     ];
   } else if (r2.id === "req_b04_batch") {
     group = "claude_can";
     answers = [
-      { says: "File them now", then: "Follow /claims-submit: show what would be filed, and file only what the parent approves." },
+      { says: "Get the claims ready to review", then: "Follow /claims-submit up to the review: show exactly what would be filed, and stop there." },
+      { says: "File them now", then: "Follow /claims-submit all the way: show what would be filed, and file only what the parent approves." },
       { says: "I already filed these", then: "Ask which therapist and months and roughly when, then claims prior-submission <root> --provider <id> --period YYYYMM --date <date> for each." }
     ];
   } else if (r2.kind === "confirm_check") {
     answers = [
       { says: "It arrived", then: "Ask roughly when, then claims check-received <root> --amount <amount> --received <date>" },
-      { says: "It hasn't come", then: "Say when the tool will suggest a call to the insurer about it, and offer Not now." }
-    ];
-  } else if (kase && kase.type === "records") {
-    group = "claude_can";
-    answers = [
-      { says: "Build the records packet", then: `Follow /claims-case for ${kase.id}: gather what is on file, list what is missing, draft the cover sheet. Nothing is sent without the parent's yes.` },
-      { says: "I already sent the records", then: `Ask roughly when and how, then claims case-sent <root> ${kase.id} --sent-by parent --date <date> --channel <fax|mail|portal>` }
-    ];
-  } else if (kase && r2.kind === "call") {
-    answers = [
-      { says: "Give me what to say on the call", then: `claims case <root> ${kase.id}: read out the number to call, what to ask and what to have in hand.` },
-      { says: "I already called", then: `Ask when and what they were told, then claims case-sent <root> ${kase.id} --sent-by parent --date <date> --channel call` }
+      { says: "It hasn't come", then: "Say when the tool will suggest a call to the insurer about it, and offer Skip for now." }
     ];
   } else if (kase) {
-    group = "claude_can";
-    answers = [
-      { says: r2.kind === "approve" ? "Show me the draft" : "Draft it for me", then: `Follow /claims-case for ${kase.id}. Nothing is sent without the parent's yes.` },
-      { says: "I already sent this", then: `Ask roughly when and how, then claims case-sent <root> ${kase.id} --sent-by parent --date <date> --channel <fax|mail|portal>` }
+    const words2 = CASE_WORDS[r2.kind === "call" ? "call" : kase.type] ?? { prep: "Draft it for me", act: "Do it with me now", done: "I already did this" };
+    group = r2.kind === "call" ? "your_answer" : "claude_can";
+    answers = r2.kind === "call" ? [
+      { says: words2.prep, then: `claims case <root> ${kase.id}: write out the number to call, what to ask and what to have in hand, for the parent to use when they are ready.` },
+      { says: words2.act, then: `claims case <root> ${kase.id}: stay with the parent through the call, one prompt at a time, and note what they are told. Then claims case-sent <root> ${kase.id} --sent-by parent --date <today> --channel call` },
+      { says: words2.done, then: sentBy(kase.id, "call") }
+    ] : [
+      { says: r2.kind === "approve" ? "Show me the draft" : words2.prep, then: `Follow /claims-case for ${kase.id}: gather what is on file, list what is missing, write the draft, and stop for the parent to read it. Nothing is sent.` },
+      { says: words2.act, then: `Follow /claims-case for ${kase.id} through to sending: finish the draft, show it, and after the parent's yes send it the way the insurer's letter or site allows (their connected fax, or the insurer's upload page with the parent pressing Submit). If neither is available here, give them the finished file and where to send it. Record it once it has gone.` },
+      { says: words2.done, then: sentBy(kase.id, "") }
     ];
   } else if (r2.id.startsWith("req_other_charges_")) {
     answers = [
@@ -86220,7 +86654,45 @@ function todoItem(store, r2) {
       { says: "It's fine as it is", then: `claims todo-item <root> ${r2.id} --answer doesnt-apply --note "<their words>"` }
     ];
   }
-  return { id: r2.id, group, what: r2.what, why: r2.why, where: r2.where, amount: r2.amount_at_stake, due: r2.due, kind: r2.kind, say: `Work on this To do item: ${r2.what}`, answers: [...answers, LATER, NEVER2] };
+  let needs = [];
+  if (r2.id.startsWith("req_letter_")) {
+    needs = [{ what: r2.what.replace(/^Find /, "").replace(/\.$/, ""), from: "the insurer", ask_for: "the letter that lists what the insurer wants for this claim" }];
+  } else if (ctx && r2.id.startsWith("req_support_")) {
+    needs = (ctx.supporting.find((g2) => g2.request_id === r2.id)?.rows ?? []).map((row) => ({ what: row.label, from: row.from, ask_for: row.ask_for }));
+  } else if (ctx && kase?.type === "records" && r2.kind !== "call") {
+    try {
+      const therapist = store.get("providers", kase.provider_id ?? "")?.display_name ?? "the therapist";
+      needs = planPacket(store, ctx.content, kase).items.filter((i2) => i2.documents.length === 0 && !i2.not_applicable && !i2.left_out).map((i2) => ({ what: i2.requested, from: i2.ask === "provider" ? therapist : "your own files or the doctor's office", ask_for: i2.ask_for, ...i2.ask_first ? { ask_first: `${i2.ask_first.question} If ${i2.ask_first.applies_when === "no" ? "yes" : "no"}, this doesn't apply: claims case-item <root> ${kase.id} --item "${i2.requested}" --answer not-applicable` } : {} }));
+    } catch {
+    }
+    if (needs.length > 0) {
+      const first = `This needs ${needs.length === 1 ? "a document that is" : "documents that are"} not on file (see "needs"). Before anything else ask whether they already have ${needs.length === 1 ? "it" : "them"}, with buttons "I have it, I'll add it now" and "I don't have it". If they have it: ${FILE_IT(r2.id)} If they don't: say plainly that the insurer asked for it and that sending without it may get the claim held or denied again, then ask "Include it, or send the packet without it?" with buttons "I'll get it" and "Send without it". On "I'll get it": offer to write the note asking for it, and once they have asked, claims todo-item <root> ${r2.id} --answer asked --who "<who they asked>". On "Send without it": claims case-item <root> ${kase.id} --item "<the item as worded in needs>" --answer leave-out, for each such item. Once every item is on file, marked not applicable or left out: `;
+      answers = answers.map((a2, i2) => i2 < 2 ? { ...a2, then: first + a2.then } : a2);
+    }
+  }
+  let odds = null;
+  if (ctx && kase) {
+    const row = ctx.content.decisions.rows.find((x2) => x2.odds && x2.template && x2.template === kase.template);
+    if (row) odds = { level: "low", why: row.odds_note ?? "This kind of request rarely succeeds." };
+    else if (r2.due && r2.due < ctx.asOf && ["appeal", "network_gap"].includes(kase.type)) odds = { level: "low", why: `The window to ask closed on ${shortDate(r2.due)}. The insurer may refuse it as late.` };
+  }
+  const opportunity = ctx ? opportunityFor(store, ctx.opportunity, r2) : null;
+  return {
+    id: r2.id,
+    group,
+    what: r2.what,
+    why: r2.why,
+    where: r2.where,
+    amount: r2.amount_at_stake,
+    due: r2.due,
+    kind: r2.kind,
+    say: `Work on this To do item: ${r2.what}`,
+    odds,
+    needs,
+    money: opportunity?.text ?? null,
+    skipped_until: r2.snoozed_until && ctx && r2.snoozed_until > ctx.asOf ? r2.snoozed_until : null,
+    answers: [...answers, LATER, NEVER2]
+  };
 }
 function waitingOn(store) {
   const out2 = [];
@@ -86763,6 +87235,7 @@ function deriveStatuses(store, content, work, asOf, result) {
               amount: charge,
               deadline: letter2?.due_date ?? null,
               document_id: letter2?.document_id ?? null,
+              ...letter2 ? {} : { letter_missing: true },
               message: `Claim ${o2.claim.claim_number} (${who}, ${when}) is on hold until the insurer gets records${letter2 ? `: ${letter2.requested_items.join(", ")}` : ""}.`
             });
             break;
@@ -86789,6 +87262,7 @@ function deriveStatuses(store, content, work, asOf, result) {
                 amount: o2.line.not_covered,
                 deadline: appealDeadline,
                 case_id: open2?.id ?? null,
+                ...o2.categories.includes("missing_info") && !store.list("letters").some((l2) => l2.claim_refs.includes(o2.claim.claim_number)) ? { letter_missing: true, detail: meanings } : {},
                 message: `Claim ${o2.claim.claim_number} denied the ${when} session with ${who} (${dollars(o2.line.not_covered)}). ${meanings}`.trim()
               });
             }
@@ -86880,7 +87354,7 @@ function deriveStatuses(store, content, work, asOf, result) {
             message: `${who} charged ${dollars(charge)} for ${when}, but that date isn't on the ${monthName(covering.period)} superbill.`,
             next_action: "Was it a no-show or late cancel, or is it missing from the superbill?"
           });
-        } else if (daysBetween(w2.paid_date ?? w2.service_date, asOf) > provider2.superbill_days) {
+        } else if (asOf > superbillDue(w2.service_date, provider2.superbill_due_day)) {
           add("B02", {
             amount: charge,
             message: paidEvidence && w2.paid_date ? `The ${when} session with ${who} was paid on ${shortDate(w2.paid_date)} and no superbill has been issued.` : `${who} charged ${dollars(charge)} for ${when} and no superbill has come for it.`,
@@ -86962,123 +87436,6 @@ function rebuild(store, content, asOf) {
 // src/views/render.ts
 import { existsSync as existsSync16, readFileSync as readFileSync13, writeFileSync as writeFileSync8 } from "node:fs";
 import { join as join20 } from "node:path";
-
-// src/reconcile/accumulators.ts
-var keyOf = (a2) => `${a2.level}|${a2.network}|${a2.bucket}`;
-function history(store, planYear) {
-  const out2 = /* @__PURE__ */ new Map();
-  const snapshots = store.list("accumulators").filter((a2) => a2.plan_year === planYear).sort((a2, b2) => a2.as_of.localeCompare(b2.as_of) || a2.id.localeCompare(b2.id));
-  for (const a2 of snapshots) out2.set(keyOf(a2), [...out2.get(keyOf(a2)) ?? [], a2]);
-  return out2;
-}
-function currentAccumulators(store, planYear) {
-  return new Map([...history(store, planYear)].map(([key, list]) => [key, list.at(-1)]));
-}
-function trend(store, planYear) {
-  return new Map(
-    [...history(store, planYear)].map(([key, list]) => [
-      key,
-      list.filter((a2, i2) => i2 === 0 || a2.met !== list[i2 - 1].met || i2 === list.length - 1).map((a2) => ({ as_of: a2.as_of, met: a2.met }))
-    ])
-  );
-}
-function decreases(store, planYear) {
-  const out2 = [];
-  for (const [key, list] of history(store, planYear)) {
-    list.forEach((a2, i2) => {
-      const prev = list[i2 - 1];
-      if (prev && a2.met < prev.met) out2.push({ key, from: prev.met, to: a2.met, as_of: a2.as_of, source: a2.source });
-    });
-  }
-  return out2;
-}
-function isStale(asOfSnapshot, newestEobDate, today2) {
-  return newestEobDate !== null && asOfSnapshot < newestEobDate || daysBetween(asOfSnapshot, today2) > 30;
-}
-function position(current, patientId, network, profile) {
-  const left = (bucket) => {
-    const individual = current.get(`individual:${patientId}|${network}|${bucket}`);
-    const family = current.get(`family|${network}|${bucket}`);
-    if (!individual && !family) return null;
-    return Math.min(...[individual, family].filter((a2) => Boolean(a2)).map((a2) => Math.max(0, a2.limit - a2.met)));
-  };
-  const deductible = left("deductible");
-  const oop = left("oop");
-  const share = profile.coinsurance[network];
-  if (deductible === null || oop === null || share === null) return null;
-  return { deductible_left: Math.min(deductible, oop), oop_left: oop, plan_share: share };
-}
-function splitAllowed(allowed, p) {
-  const toDeductible = Math.min(allowed, p.deductible_left);
-  const afterDeductible = allowed - toDeductible;
-  const oopAfterDeductible = Math.max(0, p.oop_left - toDeductible);
-  const coinsurance = Math.min(Math.round(afterDeductible * (1 - p.plan_share)), oopAfterDeductible);
-  return { to_deductible: toDeductible, coinsurance, you_pay: toDeductible + coinsurance, plan_pays: allowed - toDeductible - coinsurance };
-}
-var pct = (share) => `${Math.round(share * 100)}%`;
-function nextClaimText(p, level) {
-  const lead = level === "in" ? "At the in-network level" : "Out-of-network";
-  if (p.oop_left === 0) return `${lead}: the out-of-pocket maximum is met, so the plan pays 100% of allowed.`;
-  if (p.deductible_left > 0) {
-    return `${lead}: about ${dollars(p.deductible_left)} more goes to the deductible, then the plan pays ${pct(p.plan_share)} of allowed.`;
-  }
-  if (p.oop_left <= 1e4) return `${lead}: you pay about the next ${dollars(p.oop_left)}, then the plan pays 100% of allowed.`;
-  return `${lead}: the deductible is met. The plan pays ${pct(p.plan_share)} of allowed and you pay ${pct(1 - p.plan_share)}, until you've paid ${dollars(p.oop_left)} more.`;
-}
-function allowedToReachCap(p) {
-  if (p.oop_left === 0) return 0;
-  const afterDeductible = Math.max(0, p.oop_left - p.deductible_left);
-  return p.deductible_left + (p.plan_share >= 1 ? 0 : Math.round(afterDeductible / (1 - p.plan_share)));
-}
-function accumulatorFindings(store, insurerSlug) {
-  const findings = [];
-  const providers = new Map(store.list("providers").map((p) => [p.id, p]));
-  const claims = new Map(store.list("claims").map((c2) => [c2.claim_number, c2]));
-  const snapshots = store.list("accumulators");
-  for (const eob2 of store.list("eobs").filter((e2) => e2.is_current)) {
-    const claim3 = claims.get(eob2.claim_number);
-    if (!claim3) continue;
-    const before = snapshots.filter((a2) => a2.plan_year === eob2.plan_year && a2.level === `individual:${claim3.patient_id}` && a2.network === eob2.network_level && a2.bucket === "deductible" && a2.as_of < eob2.notice_date).sort((a2, b2) => a2.as_of.localeCompare(b2.as_of) || a2.id.localeCompare(b2.id)).at(-1);
-    if (before && before.met >= before.limit && eob2.totals.deductible > 0) {
-      findings.push({
-        id: `acc_after_met_${eob2.claim_number}`,
-        kind: "applied_after_met",
-        claim_number: eob2.claim_number,
-        amount: eob2.totals.deductible,
-        as_of: eob2.notice_date,
-        message: `Claim ${eob2.claim_number} applied ${dollars(eob2.totals.deductible)} to the deductible, but the deductible was already met on ${before.as_of}.`
-      });
-    }
-    const expected = claim3.provider_id ? providers.get(claim3.provider_id)?.network_status[insurerSlug] : void 0;
-    const granted = store.list("cases").some((c2) => c2.type === "network_gap" && c2.gap_status === "granted" && c2.claim_refs.includes(eob2.claim_number));
-    const shouldBe = granted ? "in" : expected;
-    if (shouldBe && shouldBe !== eob2.network_level) {
-      findings.push({
-        id: `acc_network_${eob2.claim_number}`,
-        kind: "network_level",
-        claim_number: eob2.claim_number,
-        amount: eob2.totals.billed,
-        as_of: eob2.notice_date,
-        message: `Claim ${eob2.claim_number} was processed ${eob2.network_level === "in" ? "in network" : "out of network"}, but ${granted ? "a network-gap exception was granted for it" : `the provider is on file as ${shouldBe === "in" ? "in network" : "out of network"}`}.`
-      });
-    }
-  }
-  for (const year of new Set(snapshots.map((a2) => a2.plan_year))) {
-    for (const d2 of decreases(store, year)) {
-      const [level, network, bucket] = d2.key.split("|");
-      const eob2 = store.list("eobs").find((e2) => d2.source.includes(e2.document_id));
-      findings.push({
-        id: `acc_decrease_${year}_${d2.key.replace(/[|:]/g, "_")}_${d2.as_of}`,
-        kind: "decrease",
-        claim_number: eob2?.claim_number ?? null,
-        amount: d2.from - d2.to,
-        as_of: d2.as_of,
-        message: `The ${year} ${network === "in" ? "in-network" : "out-of-network"} ${level === "family" ? "family" : "individual"} ${bucket === "oop" ? "out-of-pocket total" : "deductible"} went down from ${dollars(d2.from)} to ${dollars(d2.to)} on ${d2.as_of}${eob2 ? `, on the notice for claim ${eob2.claim_number}` : ""}. A claim was probably reprocessed.`
-      });
-    }
-  }
-  return findings;
-}
 
 // src/reconcile/gap.ts
 function gapSummary(store, content, planYear) {
@@ -87608,6 +87965,8 @@ function buildDashboardData(store, content, reconciliation) {
   for (const y2 of years) views[y2] = yearView(store, content, reconciliation, Number(y2), asOf, y2);
   views.all = yearView(store, content, reconciliation, null, asOf, "All years");
   const currentYear = asOf.slice(0, 4);
+  const todoCtx = todoContext(store, content, asOf);
+  const asked = (r2) => Boolean(r2.waiting_on);
   return {
     generated_at: store.now(),
     tool_version: BUILD,
@@ -87617,9 +87976,14 @@ function buildDashboardData(store, content, reconciliation) {
     plan: household2.insurers[0]?.plan_name ?? "",
     default_year: years.includes(currentYear) ? currentYear : years.at(-1) ?? "all",
     years: views,
-    todo: orderedRequests(store, asOf).map((r2) => ({ ...todoItem(store, r2), urgent: Boolean(r2.due && daysBetween(asOf, r2.due) <= 30), overdue: Boolean(r2.due && r2.due < asOf) })),
+    // Items skipped for now stay on the list (marked as skipped); ones the parent has already asked someone about show as pending instead.
+    todo: [...orderedRequests(store, asOf), ...orderedRequests(store, "9999-12-31").filter((r2) => r2.snoozed_until && r2.snoozed_until > asOf && !asked(r2))].map((r2) => ({
+      ...todoItem(store, r2, todoCtx),
+      urgent: Boolean(r2.due && daysBetween(asOf, r2.due) <= 30),
+      overdue: Boolean(r2.due && r2.due < asOf)
+    })),
     waiting: waitingOn(store),
-    snoozed: store.list("requests_to_parent").filter((r2) => r2.status === "open" && r2.snoozed_until && r2.snoozed_until > asOf).map((r2) => ({ what: r2.what, until: r2.snoozed_until, asked: r2.kind === "ask_provider" || r2.id.startsWith("req_support_") })),
+    snoozed: store.list("requests_to_parent").filter((r2) => r2.status === "open" && r2.snoozed_until && r2.snoozed_until > asOf && asked(r2)).map((r2) => ({ what: r2.what, until: r2.snoozed_until, asked: true, who: r2.waiting_on.who, since: r2.waiting_on.since })),
     glossary: [
       { term: "Superbill", meaning: "The itemized statement your therapist gives you so you can claim reimbursement yourself." },
       { term: "EOB", meaning: "Explanation of Benefits: the insurer's notice of how it processed a claim." },
@@ -87733,6 +88097,8 @@ claims prior-submission <root> --provider <id> --period YYYYMM --date YYYY-MM-DD
 claims paid <root> --provider <id> --period YYYYMM [--date YYYY-MM-DD]
 claims surprises <root> [--as-of YYYY-MM-DD]
 claims todo <root>   (the To do list, each item with its answers)
+claims doc-period <root> <document id or file name> --start YYYY-MM-DD --end YYYY-MM-DD
+claims case-item <root> <case id> --item "<item as the letter words it>" --answer not-applicable|leave-out|applies [--reason "..."]
 claims todo-item <root> <item id> --answer not-now|doesnt-apply|done|reopen [--days N] [--note "..."]
 claims start-date <root> [--from YYYY-MM-DD | --leave yes]   (the tracker's start date; shows what the insurer has from before it)
 claims other-charges <root> [--provider <id>] [--decision leave-out|count] [--set-aside <session id>[,<session id>]]
@@ -87752,7 +88118,8 @@ claims submit-confirm <root> <submission id> --confirmation <n> --date YYYY-MM-D
 claims submit-abandon | submit-unknown | submit-cancel <root> <submission id> --note "..."
 claims run-start | run-status | run-finish <root>
 claims portal-pause | portal-resume | portal-done <root> <portal id>
-claims collect-plan <root> <portal id> <listed.json>
+claims collect-plan <root> <portal id> <listed.json> --lists <every kind whose list was read, e.g. EOB,Letter, even when it had no rows>
+claims sources <root>
 claims collect-approve <root> <portal id> <listed.json> --digest <digest>
 claims served <entitlement | get_procedure | match_recipe | get_recipe | get_insurer_profile | get_decision_table | get_template | get_extraction_schema> [argument]
 claims collect-pending <root> <portal id>
@@ -87816,7 +88183,7 @@ function readGate() {
 var workspaceAt = (root) => root && existsSync17(join21(resolve(root), ".claims", "config.json")) ? new Store(resolve(root)) : null;
 var UNGATED = /* @__PURE__ */ new Set(["init", "where", "sign-in", "access"]);
 var FREE = /* @__PURE__ */ new Set([
-  ...["text", "ingest", "portal-details", "claims-list", "appeals-list", "version", "setup-family", "supporting-docs", "household", "provider", "portal", "served"],
+  ...["text", "ingest", "portal-details", "claims-list", "appeals-list", "version", "sources", "notices", "notice-mailbox", "notice-sender", "notices-found", "setup-family", "supporting-docs", "household", "provider", "portal", "served"],
   ...["run-start", "run-status", "run-finish", "portal-pause", "portal-resume", "portal-done", "portal-recipe"],
   ...["collect-plan", "collect-approve", "collect-save", "collect-pending", "collect-pickup", "collect-downloaded", "download-methods", "download-method"],
   ...["discover-draft", "discover-confirm", "discover-share", "redact-report", "redact-recipe", "plan-booklet"]
@@ -87927,7 +88294,8 @@ async function main() {
         const payload = await currentPass(gate, workspaceAt(positional[0]), today());
         const left = daysLeft(payload, today());
         const renewInBrowser = left <= 3 && Boolean(activateAddress(gate)) && !workspaceAt(positional[0])?.singleton("access")?.code && !readHome()?.code;
-        out({ needs_code: true, signed_in: true, works_until: payload.expires, days_left: left, includes: "everything", ...renewInBrowser ? { renew_now: `Open ${activateAddress(gate)} in Chrome; it saves a fresh ${PASS_FILE}. Then run: claims sign-in (nothing after it). The parent has nothing to type unless the page asks for the code. Don't read anything off the page.` } : {} });
+        const update = await checkForUpdate();
+        out({ ...update.update_available ? { update_available: `Version ${update.latest} is out (this is ${update.version}). ${update.how_to_update}` } : {}, needs_code: true, signed_in: true, works_until: payload.expires, days_left: left, includes: "everything", ...renewInBrowser ? { renew_now: `Open ${activateAddress(gate)} in Chrome; it saves a fresh ${PASS_FILE}. Then run: claims sign-in (nothing after it). The parent has nothing to type unless the page asks for the code. Don't read anything off the page.` } : {} });
       } catch (error62) {
         if (!(error62 instanceof AccessError)) throw error62;
         out({ needs_code: true, signed_in: false, works_without: FREE_PART, needs_access: PAID_PART, activate_page: activateAddress(gate), say: error62.message });
@@ -87946,7 +88314,7 @@ async function main() {
       break;
     }
     case "version": {
-      out({ version: BUILD, running_from: here });
+      out({ ...await checkForUpdate(), running_from: here });
       break;
     }
     case "where": {
@@ -88074,6 +88442,24 @@ async function main() {
       const store = openStore(positional[0]);
       const result = await draftCase(store, contentFor(store), positional[1] ?? "", flags["as-of"] ?? today());
       out(result.outcome === "drafted" ? { outcome: result.outcome, files: result.files, summary: result.summary, needs_approval: result.needs_approval } : result);
+      break;
+    }
+    case "doc-period": {
+      const store = openStore(positional[0]);
+      const wanted = positional[1] ?? "";
+      const doc = store.get("documents", wanted) ?? store.list("documents").find((d2) => d2.path === wanted || d2.path.endsWith(`/${wanted}`));
+      if (!doc) throw new Error(`No filed document "${wanted}". Give its id or its file name.`);
+      if (!["PlanOfCare", "Eval", "LMN", "Referral"].includes(doc.doc_type)) throw new Error("Only a plan of care, evaluation, referral or letter of medical necessity has a period.");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(flags.start ?? "") || !/^\d{4}-\d{2}-\d{2}$/.test(flags.end ?? "") || flags.start > flags.end) throw new Error("Give --start and --end as YYYY-MM-DD, read from the document itself.");
+      const updated = store.patch("documents", doc.id, { extracted: { ...doc.extracted, period_start: flags.start, period_end: flags.end } });
+      out({ id: updated.id, doc_type: updated.doc_type, path: updated.path, period_start: flags.start, period_end: flags.end });
+      break;
+    }
+    case "case-item": {
+      const store = openStore(positional[0]);
+      if (!flags.item || !["not-applicable", "leave-out", "applies"].includes(flags.answer ?? "")) throw new Error('Give --item "<the item as the letter words it>" and --answer not-applicable|leave-out|applies.');
+      const plan = markPacketItem(store, contentFor(store), positional[1] ?? "", flags.item, flags.answer, flags.reason, today());
+      out({ complete: plan.complete, items: plan.items.map((i2) => ({ requested: i2.requested, on_file: i2.documents.length, not_applicable: i2.not_applicable, left_out: i2.left_out, ask_first: i2.ask_first?.question ?? null })) });
       break;
     }
     case "case-evidence": {
@@ -88207,7 +88593,20 @@ async function main() {
       const id = positional[1] ?? "";
       if (command === "portal-pause") pausePortal(store, id);
       else if (command === "portal-resume") resumePortal(store, id, (/* @__PURE__ */ new Date()).toISOString());
-      else portalDone(store, id);
+      else {
+        const portal2 = store.must("portals", id);
+        let recipe3 = null;
+        try {
+          recipe3 = portal2.recipe_id ? recipeFor(portal2.recipe_id, store) : null;
+        } catch {
+          recipe3 = null;
+        }
+        const left = recipe3 ? stillToRead(portalSources(store, recipe3, id)) : null;
+        if (left && !flags["not-read"]) throw new Error(`${left} If a list truly can't be read today, finish with --not-read "<which list and why>" and tell the parent.`);
+        if (left) store.checkpoint("collect", "lists_not_read", { portal_id: id, run_id: currentRun(store), reason: flags["not-read"] });
+        portalDone(store, id);
+        clearNotices(store, id);
+      }
       out(runStatus(store).portals.find((p) => p.portal_id === id));
       break;
     }
@@ -88215,7 +88614,7 @@ async function main() {
     case "collect-approve": {
       const store = openStore(positional[0]);
       const portal2 = store.must("portals", positional[1] ?? "");
-      const plan = planDownloads(store, recipeFor(portal2.recipe_id, store), portal2.id, JSON.parse(readFileSync14(resolve(positional[2] ?? ""), "utf8")), { include_when_asked: flags["include-optional"] !== void 0 });
+      const plan = planDownloads(store, recipeFor(portal2.recipe_id, store), portal2.id, JSON.parse(readFileSync14(resolve(positional[2] ?? ""), "utf8")), { include_when_asked: flags["include-optional"] !== void 0, lists_read: flags.lists ? flags.lists.split(",").map((x2) => x2.trim()).filter(Boolean) : void 0 });
       if (command === "collect-plan") out(plan);
       else {
         if (!flags.digest) throw new Error("Give --digest from the plan the parent approved.");
@@ -88331,6 +88730,43 @@ ${page}`));
       out(command === "redact-report" ? redactFailureReport(store, input2) : redactRecipeProposal(store, input2));
       break;
     }
+    case "sources": {
+      const store = openStore(positional[0]);
+      out({
+        portals: store.list("portals").map((p) => {
+          let recipe3 = null;
+          try {
+            recipe3 = p.recipe_id ? recipeFor(p.recipe_id, store) : null;
+          } catch {
+            recipe3 = null;
+          }
+          const sources = recipe3 ? portalSources(store, recipe3, p.id) : [];
+          return { portal_id: p.id, kind: p.kind, owner: p.owner, recipe: recipe3 ? recipe3.id : null, sources, letters_list_known: sources.some((x2) => x2.doc_type === "Letter"), still_to_read: recipe3 ? stillToRead(sources) : "Nobody has worked this portal out yet: run /claims-discover for it." };
+        }),
+        without_a_portal: 'Documents from anyone with no portal arrive in "Docs to file": check that folder on every run.'
+      });
+      break;
+    }
+    case "notices": {
+      out(noticePlan(openStore(positional[0]), today()));
+      break;
+    }
+    case "notice-mailbox": {
+      if (!flags.address) throw new Error("Give --address, the mailbox the parent confirmed.");
+      out({ mailbox: setNoticeMailbox(openStore(positional[0]), flags.address, today()) });
+      break;
+    }
+    case "notice-sender": {
+      if (!flags.from) throw new Error("Give --from, the address (or @domain) this portal's notice came from.");
+      out({ senders: addNoticeSender(openStore(positional[0]), positional[1] ?? "", flags.from) });
+      break;
+    }
+    case "notices-found": {
+      const store = openStore(positional[0]);
+      const found = noticesFound.parse(JSON.parse(readFileSync14(positional[2] ?? "", "utf8")));
+      out(recordNotices(store, positional[1] ?? "", found, today()));
+      break;
+    }
     case "supporting-docs": {
       const store = openStore(positional[0]);
       const list = loadSupporting(contentDir());
@@ -88350,15 +88786,16 @@ ${page}`));
     }
     case "todo": {
       const store = openStore(positional[0]);
-      out(orderedRequests(store, today()).map((r2) => ({ ...todoItem(store, r2), at_stake: dollars(r2.amount_at_stake), message_ready: r2.kind === "ask_provider" })));
+      const ctx = todoContext(store, contentFor(store), today());
+      out(orderedRequests(store, today()).map((r2) => ({ ...todoItem(store, r2, ctx), at_stake: dollars(r2.amount_at_stake), message_ready: r2.kind === "ask_provider" })));
       break;
     }
     case "todo-item": {
       const store = openStore(positional[0]);
       const answer = flags.answer;
-      if (!["not-now", "doesnt-apply", "done", "reopen"].includes(answer)) throw new Error("Give --answer not-now, doesnt-apply, done or reopen.");
-      const r2 = answerRequest(store, positional[1] ?? "", answer, { today: today(), days: flags.days ? Number(flags.days) : void 0, note: flags.note });
-      out({ id: r2.id, status: r2.status, hidden_until: r2.snoozed_until ?? null, left: orderedRequests(store, today()).length });
+      if (!["not-now", "doesnt-apply", "done", "reopen", "asked"].includes(answer)) throw new Error("Give --answer not-now, doesnt-apply, done, reopen or asked (with --who).");
+      const r2 = answerRequest(store, positional[1] ?? "", answer, { today: today(), days: flags.days ? Number(flags.days) : void 0, note: flags.note, who: flags.who });
+      out({ id: r2.id, status: r2.status, hidden_until: r2.snoozed_until ?? null, waiting_on: r2.waiting_on ?? null, left: orderedRequests(store, today()).length });
       break;
     }
     default:
@@ -88376,7 +88813,7 @@ ${page}`));
     }
   }
 }
-var REFRESHES = /* @__PURE__ */ new Set(["todo-item", "start-date", "case-sent", "case-approve", "import-case", "appeals-list", "claims-list", "prior-submission", "paid", "other-charges", "check-received", "plan-rules", "version", "setup-family", "supporting-docs", "household", "provider", "submit-confirm"]);
+var REFRESHES = /* @__PURE__ */ new Set(["todo-item", "case-item", "doc-period", "start-date", "case-sent", "case-approve", "import-case", "appeals-list", "claims-list", "prior-submission", "paid", "other-charges", "check-received", "plan-rules", "version", "notices", "notice-mailbox", "notice-sender", "notices-found", "setup-family", "supporting-docs", "household", "provider", "submit-confirm"]);
 main().catch((error62) => {
   if (error62 instanceof AccessError || error62 instanceof SealedContentError) {
     console.error(error62.message);

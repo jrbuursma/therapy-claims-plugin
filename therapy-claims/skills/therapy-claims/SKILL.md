@@ -85,6 +85,11 @@ met; say so when a month doesn't follow that.
   an earlier session. If you find an old copy in the family's folder (for example a
   `.claims-tool` folder), don't use it; tell the parent it can be deleted. `claims version`
   says which build is running and from where; the dashboard's last line shows the same.
+- **Updates.** When `claims access` or `claims version` answers with `update_available`, tell the
+  parent once, in one line at the start, and carry on with what they asked: "An update to
+  Therapy Claims is available. To get it: open the Plugins page, click therapy-claims, check for
+  updates and press Update, then start a new chat." Don't repeat it in the same chat, and never
+  block their request on it.
 - **Access:** some copies of this tool have a free part and a part that needs the family's
   access code (`claims access` says whether this one does, and which is which). Without a code,
   finding, downloading, naming and filing documents still works. The tracker and dashboard,
@@ -131,6 +136,10 @@ says, save it as JSON, and run `claims ingest <root> <file> <json>`.
   a hearing test is `HearingTest`, a therapist's evaluation is `Eval`, a plan of care or treatment
   plan is `PlanOfCare`, a letter of medical necessity is `LMN`. The first three come from someone
   who isn't one of the family's therapists, and that is fine: `provider_name` is whoever wrote it.
+  For every one of these, give `period_start` and `period_end` whenever the document states the
+  dates it covers (a certification period, "valid through", a plan running from one date to
+  another). A combined "evaluation and treatment plan" is filed as `Eval` with those dates, and
+  then counts as the plan of care for the dates it covers too.
   `claims supporting-docs <root>` lists which of these are on file and which are still needed.
   A doctor's visit note or letter that is none of these is `DoctorNote`. All of these are filed
   together in the "Medical records" folder, named by date, kind and who wrote it
@@ -239,7 +248,7 @@ Record what the parent says with the tool, never by editing data, then run `clai
   `claims case-sent <root> <case id> --sent-by parent --date <date> --channel <fax|mail|portal>`.
   Their word is enough; never ask for proof, and never look through their fax or email to check.
 - **"Let's clear my list" / "To do item N: ..."** Follow `/claims-todo`: one item at a time,
-  the item's own answers as buttons, "Not now" and "Doesn't apply" always available.
+  the item's own answers as buttons, "Skip for now" (stays on the list) and "No action needed" (off the list, nothing done) always available.
 - **"What do you need from me?"** `claims todo <root>`: most urgent first, with the money at
   stake. A to-do that asks a therapist for something (a missing superbill, a corrected one)
   comes with a ready message: `claims message <root> <to-do id>`. Show it; the parent sends it.

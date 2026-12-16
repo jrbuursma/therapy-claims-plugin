@@ -43,6 +43,7 @@
       "id": "plan_of_care",
       "label": "Current plan of care",
       "doc_types": ["PlanOfCare"],
+      "also_if_dated": ["Eval"],
       "scope": "therapist",
       "ask_for": "the current plan of care or treatment plan, with measurable goals, how often and for how long",
       "why": "Insurers want goals, frequency and duration in writing for the dates they are reviewing.",

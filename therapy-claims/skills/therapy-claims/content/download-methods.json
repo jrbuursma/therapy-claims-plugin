@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "note": "Ways to save a document from a signed-in portal page without the browser's Save box, in the order to try them on a portal that is new. Data for the local tool; it describes browsers and portals in general, never a family.",
   "rules": [
     "A file counts only when its first bytes are %PDF-. A sign-in page or an error page that comes back instead means this method failed here.",
@@ -11,6 +11,7 @@
   ],
   "speed": [
     "Download first, read later. Don't open or read a document while others on this portal are still waiting.",
+    "When a kind of document is marked whole_list_in_one_script, never open, click or view documents one at a time. Start one script in the page that works through every pending document in the background, one after another, and hands each over under its hand-off name. The parent should see no tabs or windows opening.",
     "When the working method needs no click per document (the link's own address), fetch a whole page of rows in one script, one after another with a short pause, and hand them over under their hand-off names in the same script.",
     "When the method needs a real click per document, keep everything else out of the loop: click, fetch, hand over, next. Check the files once per page of rows, not once per file.",
     "Pick up files once per batch.",
@@ -26,7 +27,8 @@
       "steps": [
         "Read the link's address from the page without clicking it.",
         "Fetch it inside the page with the signed-in session and read the bytes."
-      ]
+      ],
+      "no_click": true
     },
     {
       "id": "opened_address",
@@ -60,7 +62,8 @@
         "Remove the frame.",
         "If no file shows up in twenty seconds, go on to the next document and try this one once more at the end: a portal sometimes answers that a document is not available for a moment.",
         "Do the rows of a page one after another in one script, never side by side."
-      ]
+      ],
+      "no_click": true
     },
     {
       "id": "new_tab",
