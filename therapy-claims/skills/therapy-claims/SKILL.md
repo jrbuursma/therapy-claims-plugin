@@ -71,7 +71,7 @@ met; say so when a month doesn't follow that.
 ## How the pieces fit
 
 - **Workspace folder** (parent-chosen): `Docs to file/`, `Providers/<name>/`, `Insurer/`,
-  `Submissions/`, `Drafts/`, `_duplicates/`, the dashboard HTML, and the hidden `.claims/`
+  `Submissions/`, `Drafts/`, `Ready to send/`, `_duplicates/`, the dashboard HTML, and the hidden `.claims/`
   data store.
 - **Local tools:** `node "${CLAUDE_SKILL_DIR}/scripts/claims.mjs" <command>`, called `claims`
   everywhere else. These are the only way to write to `.claims/`. Never edit files in
@@ -140,6 +140,18 @@ says, save it as JSON, and run `claims ingest <root> <file> <json>`.
   dates it covers (a certification period, "valid through", a plan running from one date to
   another). A combined "evaluation and treatment plan" is filed as `Eval` with those dates, and
   then counts as the plan of care for the dates it covers too.
+  Also fill in `facts` for every one of these, from the document's own words and nothing else:
+  `pages`; `diagnoses` (each one it states, with the ICD-10 `code` if printed, else null);
+  `summarizes_diagnoses` (true for a report that pulls earlier evaluations into one statement of
+  the diagnoses, such as a neuropsychological summary); `orders_therapy` (true only when a
+  physician orders, prescribes or refers the child for therapy; false for a visit note that just
+  mentions it) with `therapy_ordered`; `signed`; `measurable_goals`, `frequency`, `duration`
+  (a plan of care's goals and schedule, in its words); `medical_history`. Null where the
+  document doesn't say. These are what a records packet is checked against later. When
+  `claims ingest` answers `tell_the_parent`, say those lines to the parent as they are: they
+  say what the document gives an insurer's reviewer, and what to ask for when it falls short.
+  For a document filed earlier without facts, read it and run
+  `claims doc-facts <root> "<file name>" <facts.json>`.
   `claims supporting-docs <root>` lists which of these are on file and which are still needed.
   A doctor's visit note or letter that is none of these is `DoctorNote`. All of these are filed
   together in the "Medical records" folder, named by date, kind and who wrote it

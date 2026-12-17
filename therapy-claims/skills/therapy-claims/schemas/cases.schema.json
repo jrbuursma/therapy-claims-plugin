@@ -147,6 +147,29 @@
         ]
       }
     },
+    "packet_documents": {
+      "default": {
+        "leave_out": [],
+        "add": []
+      },
+      "type": "object",
+      "properties": {
+        "leave_out": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "add": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "evidence": {
       "default": [],
       "type": "array",
