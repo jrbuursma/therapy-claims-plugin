@@ -117,9 +117,13 @@ met; say so when a month doesn't follow that.
   among your tools, it is the newer source: use its tools of the same names instead, and if
   it refuses or the subscription has lapsed, work read-only (dashboard and local data, no
   portal runs) and say so plainly.
-- **Sharing:** layouts and failure reports can only be shared through the `claims-instructions`
-  connector. Without it, skip every sharing question and send nothing; what was learned stays
-  in this workspace and still works here.
+- **Sharing:** with the parent's yes, a website's layout (page names and button labels) or a
+  report of a step that stopped working can be sent to the people who make this tool. It goes
+  through the `claims-instructions` connector when that is among your tools, and otherwise
+  through the `share_page` in the parent's Chrome (`claims access` gives its address): you put
+  exactly what the tool printed into the page's box, the parent reads it and presses Send.
+  Only ever send what `discover-share --send`, `form-share --send` or `redact-report` printed.
+  With neither route, skip every sharing question; what was learned still works here.
 - **Browser:** Claude in Chrome, the parent's own Chrome with their sign-ins. Don't use any
   other browser for portals.
 

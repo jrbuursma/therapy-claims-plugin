@@ -83816,7 +83816,7 @@ function planProposal(store, portalId) {
     portal_id: portalId,
     redacted,
     digest: sha256(JSON.stringify(redacted)).slice(0, 16),
-    question: `Share how the ${ownerName(store, portal2)} portal is laid out, so other families don't have to set it up from scratch? Only page names and button labels are sent (${words(documents.map((d2) => d2.doc_type))}). No names, amounts, dates, IDs or documents.`
+    question: `Every portal works a little differently, and I've now mapped how the ${ownerName(store, portal2)} portal works. Send that map to the team, to help the tool learn this portal for future families? Only page names and button labels are sent (${words(documents.map((d2) => d2.doc_type))}). No names, amounts, dates, IDs or documents.`
   };
 }
 function approveProposal(store, portalId, digest) {
@@ -84104,7 +84104,7 @@ function runStatus(store) {
 }
 
 // src/version.ts
-var BUILD = true ? "0.2.202612170439" : "dev";
+var BUILD = true ? "0.2.202612201635" : "dev";
 var UPDATE_URL = "https://raw.githubusercontent.com/jrbuursma/therapy-claims-plugin/main/therapy-claims/.claude-plugin/plugin.json" ? "https://raw.githubusercontent.com/jrbuursma/therapy-claims-plugin/main/therapy-claims/.claude-plugin/plugin.json" : null;
 var UPDATE_STEPS = "Open the Plugins page, click therapy-claims, check for updates and press Update. Then start a new chat: a chat that is already open keeps the old version.";
 function isNewer(latest, current) {
@@ -84428,6 +84428,7 @@ var exchangeOverHttp = async (serverUrl, code2) => {
   }
 };
 var activateAddress = (gate) => gate.server_url ? `${gate.server_url.replace(/\/+$/, "")}/activate` : null;
+var shareAddress = (gate) => gate?.server_url ? `${gate.server_url.replace(/\/+$/, "")}/activate/share` : null;
 var activatePage = (gate) => `open ${activateAddress(gate)} in Chrome. If it asks for the access code, the parent types it there themselves. When the page says "Access is on" it has saved a small file named ${PASS_FILE} through the browser. Then run: claims sign-in (with nothing after it), which finds that file. Never read or copy anything off that page yourself`;
 var PASS_FILE = "therapy-claims-pass.txt";
 var isPassFile = (name) => /^therapy-claims-pass.*\.txt$/i.test(name);
@@ -85413,7 +85414,7 @@ function planFormProposal(store, base2, portalId) {
     portal_id: portalId,
     redacted,
     digest: sha256(JSON.stringify(redacted)).slice(0, 16),
-    question: "Share how this insurer's claim form is laid out, so other families can file faster? Only field labels and page names are sent. Nothing from your claim, and none of your answers."
+    question: "I've now learned how this insurer's claim form works. Send that map to the team, to help the tool learn this form for future families? Only field labels and page names are sent. Nothing from your claim, and none of your answers."
   };
 }
 function approveFormProposal(store, base2, portalId, digest) {
@@ -88472,7 +88473,7 @@ async function main() {
         const left = daysLeft(payload, today());
         const renewInBrowser = left <= 3 && Boolean(activateAddress(gate)) && !workspaceAt(positional[0])?.singleton("access")?.code && !readHome()?.code;
         const update = await checkForUpdate();
-        out({ ...update.update_available ? { update_available: `Version ${update.latest} is out (this is ${update.version}). ${update.how_to_update}` } : {}, needs_code: true, signed_in: true, works_until: payload.expires, days_left: left, includes: "everything", ...renewInBrowser ? { renew_now: `Open ${activateAddress(gate)} in Chrome; it saves a fresh ${PASS_FILE}. Then run: claims sign-in (nothing after it). The parent has nothing to type unless the page asks for the code. Don't read anything off the page.` } : {} });
+        out({ ...update.update_available ? { update_available: `Version ${update.latest} is out (this is ${update.version}). ${update.how_to_update}` } : {}, needs_code: true, signed_in: true, share_page: shareAddress(gate), works_until: payload.expires, days_left: left, includes: "everything", ...renewInBrowser ? { renew_now: `Open ${activateAddress(gate)} in Chrome; it saves a fresh ${PASS_FILE}. Then run: claims sign-in (nothing after it). The parent has nothing to type unless the page asks for the code. Don't read anything off the page.` } : {} });
       } catch (error62) {
         if (!(error62 instanceof AccessError)) throw error62;
         out({ needs_code: true, signed_in: false, works_without: FREE_PART, needs_access: PAID_PART, activate_page: activateAddress(gate), say: error62.message });
@@ -88749,7 +88750,7 @@ async function main() {
         out({ sent: true });
       } else if (flags.send !== void 0) out(formProposalToSend(store, base2, id));
       else if (flags.digest) out({ approved_by: approveFormProposal(store, base2, id, flags.digest) });
-      else out(planFormProposal(store, base2, id));
+      else out({ ...planFormProposal(store, base2, id), share_page: shareAddress(gate) });
       break;
     }
     case "submit-review": {
@@ -88903,7 +88904,7 @@ ${page}`));
         out({ sent: true });
       } else if (flags.send !== void 0) out(proposalToSend(store, id));
       else if (flags.digest) out({ approved_by: approveProposal(store, id, flags.digest) });
-      else out(planProposal(store, id));
+      else out({ ...planProposal(store, id), share_page: shareAddress(gate) });
       break;
     }
     case "served": {
